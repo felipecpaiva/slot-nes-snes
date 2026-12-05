@@ -93,6 +93,14 @@ patch after the move:
   the script by 20 frames, which put the `start` mark (10 frames after Start) on an edge of the test ROM's blinking
   text: one frame of emulator jitter flipped that composite frame in both trees (4 of 9 idle runs, upstream too). The
   mark now waits 30 frames (12 of 12 runs the same).
+- The harness locks the emulator on the first update that finds the game playing, and calls the run late when that
+  update leaves the lock more than 24.5 ms old. In that same update upstream's `record_cart` writes the card twice,
+  each write fsynced: `slot.state` plus `recents.txt` for the new Recents entry (about 16 ms on this Mac), then
+  `slot.state` again for the seated cart (about 8 ms). On bare v1.16.0 that update measured 22 to 28 ms in the B1 leg
+  (and about 20 to 24 ms in H1, the patched tree alike), right at the budget, so B1 used up its retries. The harness
+  card now starts with `Config/recents.txt` holding the GBA cart its legs insert, so the Recents write is already
+  done and the update measured 7.6 to 8.6 ms. Recents are hidden on that card (`show_recents=0`), so no frame
+  changes, and both trees still run the same update.
 - The pixel tests return early, and pass, when no GL surface opens: a `task test` run from a shell with no window
   session passed `render_layout_golden.rs` on upstream's hashes. Prove a golden change with
   `SCRATCH_PNG_DIR=<dir> cargo test -p slot --test render_layout_golden` and check the PNG files were written.
