@@ -68,6 +68,7 @@ the reasons (docs/REBASE.md).
 | `crates/slot/src/thumb.rs` | 1 | 1 (+1/-0) | 0004-canvas |
 | `crates/slot/src/update.rs` | 3 | 23 (+21/-2) | 0158-hide-slot-update |
 | `crates/slot/src/video_mode.rs` | 9 | 75 (+67/-8) | 0004-canvas, 0026-platform-md, 0033-crop-overscan, 0036-ps1-canvas, 0055-four-three, 0074-lynx-screen, 0157-adapt-to-1-14-0 |
+| `crates/slot/tests/fixtures/layout_golden.txt` | 1 | 4 (+2/-2) | 0167-adapt-to-1-16-0 |
 | `crates/slot/tests/scale.rs` | 1 | 1 (+1/-0) | 0157-adapt-to-1-14-0 |
 | `web/src/api/client.ts` | 1 | 6 (+6/-0) | 0162-gamebit-added-shelves |
 | `web/src/api/platforms.ts` | 2 | 36 (+35/-1) | 0162-gamebit-added-shelves, 0163-gamebit-icons |
@@ -647,6 +648,7 @@ the reasons (docs/REBASE.md).
 | `crates/slot/src/video_mode.rs` | crates/slot/src/video_mode.rs#pub fn picture_for(#L66#ad77757d | 66 | +6/-0 | pub fn picture_for( | picture_for is upstream's Scale and Stretch picture with our picture size, canvas, Crop, 4:3 and actual scale folded in; source_rect stays as a wrapper for the retro shelves |
 | `crates/slot/src/video_mode.rs` | crates/slot/src/video_mode.rs#pub fn picture_for(#L70#2215ed8d | 70-72 | +46/-3 | pub fn picture_for( | picture_for is upstream's Scale and Stretch picture with our picture size, canvas, Crop, 4:3 and actual scale folded in; source_rect stays as a wrapper for the retro shelves |
 | `crates/slot/src/video_mode.rs` | crates/slot/src/video_mode.rs#pub fn picture_for(#L73#51e8f1c4 | 73 | +2/-0 | pub fn picture_for( | picture_for is upstream's Scale and Stretch picture with our picture size, canvas, Crop, 4:3 and actual scale folded in; source_rect stays as a wrapper for the retro shelves |
+| `crates/slot/tests/fixtures/layout_golden.txt` | crates/slot/tests/fixtures/layout_golden.txt#quick-menu 640x480 dde1fe5a255725a8#L5#9e024cad | 5-6 | +2/-2 | quick-menu 640x480 dde1fe5a255725a8 | Our two settings-long-list hashes: the General page has the Shelf Order and CPU rows, a named exception of check-upstream-tests.sh (ADR 0113) |
 | `crates/slot/tests/scale.rs` | crates/slot/tests/scale.rs#fn root_for(platform: Platform) -> TempDir {#L36#c6f05dfa | 36 | +1/-0 | fn root_for(platform: Platform) -> TempDir { | A wildcard arm for the shelves slot does not ship, a named exception of check-upstream-tests.sh |
 | `web/src/api/client.ts` | web/src/api/client.ts#export async function getTags(): Promise<string[]> {#L95#f82d70d4 | 95 | +6/-0 | export async function getTags(): Promise<string[]> { | getMoreTags reads the added shelves from /api/tags `more`; getTags and upstream's four-shelf lists stay as they are (patch 0163) |
 | `web/src/api/platforms.ts` | web/src/api/platforms.ts#export const PLATFORM_NAMES: Record<string, string> = {#L11#a6515188 | 11 | +30/-0 | export const PLATFORM_NAMES: Record<string, string> = { | Names for the 23 added shelves in a separate table, so upstream's PLATFORM_TAGS and PLATFORM_NAMES stay as pinned by its page.spec.ts; the BIOS tab is hidden on them because their BIOS files are not `<tag>_bios.bin` (patch 0163) |

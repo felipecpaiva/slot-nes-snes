@@ -90,6 +90,15 @@ for f in $(cd "$up" && find crates -path 'crates/*/tests/*' -type f | sort); do
 	cmp -s "$up/$f" "$ours/$f" && continue
 	case "$f" in
 	crates/slot-ui/tests/chrome.rs) prefix=Platform ;;
+	crates/slot/tests/fixtures/layout_golden.txt)
+		# The General page of this build has the Shelf Order and CPU rows, so its two settings-long-list frames hash differently.
+		perl -pe 's/^(settings-long-list 720x480 )e8040a9453ee1c54$/${1}5c4c964f7d3e1675/; s/^(settings-long-list 640x480 )12c67ec0a93031da$/${1}b0c542138b8f8eff/' "$ours/$f" >"$tmp/x"
+		if cmp -s "$up/$f" "$tmp/x"; then
+			echo "upstream test code: $f uses the named exception (the two settings-long-list hashes, the General page has the Shelf Order and CPU rows)"
+		else
+			fail "$f differs beyond the two settings-long-list hashes"
+		fi
+		continue ;;
 	crates/slot-store/tests/durability.rs)
 		pce='^[[:space:]]*\("cart_platform=pce\\n", None\),$'
 		shaders='^[[:space:]]+shader_(nes|snes): Shader::Off,$'
