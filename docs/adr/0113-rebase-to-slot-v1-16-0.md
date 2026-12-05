@@ -86,7 +86,13 @@ patch after the move:
 - When upstream moves a function, a conflict at its old place hides that our edit must move with it (`may_rewind`);
   the audit's missing added lines found none left after the fix.
 - A test that walks the menu with one Down press per row breaks when upstream reorders a page; walk by name
-  (`QuickRow::position`), as upstream's own tests do since 1.15.3.
+  (`QuickRow::position`), as upstream's own tests do since 1.15.3. The harness had the same walk:
+  `frame_dump.rs` pressed Down once from General to reach Screen, which since 1.15.3 opens the Game page, so its H1
+  leg never found the shader row and gave up waiting for the insert in both trees. It now counts the rows to
+  Screen with `QuickRow::Screen.position(&hidden_rows())`, which both trees have. The three-row walk moves the rest of
+  the script by 20 frames, which put the `start` mark (10 frames after Start) on an edge of the test ROM's blinking
+  text: one frame of emulator jitter flipped that composite frame in both trees (4 of 9 idle runs, upstream too). The
+  mark now waits 30 frames (12 of 12 runs the same).
 - The pixel tests return early, and pass, when no GL surface opens: a `task test` run from a shell with no window
   session passed `render_layout_golden.rs` on upstream's hashes. Prove a golden change with
   `SCRATCH_PNG_DIR=<dir> cargo test -p slot --test render_layout_golden` and check the PNG files were written.
