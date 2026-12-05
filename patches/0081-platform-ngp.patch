@@ -51,13 +51,12 @@ The generated test cart moves to ngp_common for every NGP test.
  crates/slot/src/snes_input.rs                |   7 +-
  crates/slot/src/ws_input.rs                  |   3 +-
  crates/slot/tests/crop_overscan.rs           |   3 +-
- crates/slot/tests/gpsp.rs                    |   2 +-
  crates/slot/tests/ngp_common/mod.rs          |  83 ++++++++
  crates/slot/tests/ngp_core.rs                |  68 +-----
  crates/slot/tests/ngp_seat.rs                |  26 +++
  crates/slot/tests/snes_select.rs             |   4 +-
  crates/slot/tests/system_picture.rs          |   4 +-
- 33 files changed, 547 insertions(+), 128 deletions(-)
+ 32 files changed, 546 insertions(+), 127 deletions(-)
  create mode 100644 crates/slot-store/src/ngp.rs
  create mode 100644 crates/slot-store/tests/ngp_platform.rs
  create mode 100644 crates/slot/tests/ngp_common/mod.rs
@@ -78,7 +77,7 @@ index 3c7075b..47714d9 100644
              Platform::Nds => &GameButton::ALL,
          }
 diff --git a/crates/slot-store/src/core.rs b/crates/slot-store/src/core.rs
-index 8a92244..e6a89bd 100644
+index cac5ae9..7fbc88c 100644
 --- a/crates/slot-store/src/core.rs
 +++ b/crates/slot-store/src/core.rs
 @@ -20,6 +20,7 @@ pub enum Core {
@@ -133,7 +132,7 @@ index 8a92244..e6a89bd 100644
              },
              Core::Gambatte => match platform {
                  Platform::Gb | Platform::Gbc => true,
-@@ -138,7 +144,8 @@ impl Core {
+@@ -139,7 +145,8 @@ impl Core {
                  | Platform::Ps1
                  | Platform::Tg16
                  | Platform::Ws
@@ -143,7 +142,7 @@ index 8a92244..e6a89bd 100644
              },
              Core::Snes9x | Core::Snes9x2005Plus => match platform {
                  Platform::Snes => true,
-@@ -152,7 +159,8 @@ impl Core {
+@@ -153,7 +160,8 @@ impl Core {
                  | Platform::Ps1
                  | Platform::Tg16
                  | Platform::Ws
@@ -153,7 +152,7 @@ index 8a92244..e6a89bd 100644
              },
              Core::GenesisPlusGx => match platform {
                  Platform::Gg | Platform::Sms | Platform::Md => true,
-@@ -164,7 +172,8 @@ impl Core {
+@@ -165,7 +173,8 @@ impl Core {
                  | Platform::Ps1
                  | Platform::Tg16
                  | Platform::Ws
@@ -163,7 +162,7 @@ index 8a92244..e6a89bd 100644
              },
              Core::PcsxRearmed => match platform {
                  Platform::Ps1 => true,
-@@ -178,7 +187,8 @@ impl Core {
+@@ -179,7 +188,8 @@ impl Core {
                  | Platform::Md
                  | Platform::Tg16
                  | Platform::Ws
@@ -173,7 +172,7 @@ index 8a92244..e6a89bd 100644
              },
              Core::MednafenPceFast => match platform {
                  Platform::Tg16 => true,
-@@ -192,7 +202,8 @@ impl Core {
+@@ -193,7 +203,8 @@ impl Core {
                  | Platform::Md
                  | Platform::Ps1
                  | Platform::Ws
@@ -183,7 +182,7 @@ index 8a92244..e6a89bd 100644
              },
              Core::MednafenWswan => match platform {
                  Platform::Ws => true,
-@@ -206,7 +217,8 @@ impl Core {
+@@ -207,7 +218,8 @@ impl Core {
                  | Platform::Md
                  | Platform::Ps1
                  | Platform::Tg16
@@ -193,7 +192,7 @@ index 8a92244..e6a89bd 100644
              },
              Core::MednafenLynx => match platform {
                  Platform::Lynx => true,
-@@ -220,7 +232,23 @@ impl Core {
+@@ -221,7 +233,23 @@ impl Core {
                  | Platform::Md
                  | Platform::Ps1
                  | Platform::Tg16
@@ -218,7 +217,7 @@ index 8a92244..e6a89bd 100644
              },
              #[cfg(feature = "nds")]
              Core::Dsperate => false,
-@@ -238,6 +266,7 @@ impl Core {
+@@ -241,6 +269,7 @@ impl Core {
              Platform::Tg16 => Core::MednafenPceFast,
              Platform::Ws => Core::MednafenWswan,
              Platform::Lynx => Core::MednafenLynx,
@@ -227,7 +226,7 @@ index 8a92244..e6a89bd 100644
              Platform::Nds => [Core::Dsperate, Core::Dsperate],
          }
 diff --git a/crates/slot-store/src/core_policy.rs b/crates/slot-store/src/core_policy.rs
-index 4d054ef..637bead 100644
+index 901f3b8..11b7e7b 100644
 --- a/crates/slot-store/src/core_policy.rs
 +++ b/crates/slot-store/src/core_policy.rs
 @@ -2,7 +2,7 @@ use crate::core::Core;
@@ -238,8 +237,8 @@ index 4d054ef..637bead 100644
 +    pub const EVERY: [Core; 12] = [
          Core::Mgba,
          Core::Gpsp,
-         Core::Gambatte, Core::Fceumm,
-@@ -14,6 +14,7 @@ impl Core {
+         Core::Gambatte,
+@@ -15,6 +15,7 @@ impl Core {
          Core::MednafenPceFast,
          Core::MednafenWswan,
          Core::MednafenLynx,
@@ -247,7 +246,7 @@ index 4d054ef..637bead 100644
      ];
  
      pub fn option_prefix(self) -> &'static str {
-@@ -30,6 +31,7 @@ impl Core {
+@@ -31,6 +32,7 @@ impl Core {
              Core::MednafenPceFast => "pce_fast",
              Core::MednafenWswan => "wswan",
              Core::MednafenLynx => "lynx",
@@ -255,7 +254,7 @@ index 4d054ef..637bead 100644
          }
      }
  
-@@ -44,6 +46,7 @@ impl Core {
+@@ -45,6 +47,7 @@ impl Core {
              Core::MednafenPceFast => (Core::MednafenPceFast, Core::MednafenPceFast),
              Core::MednafenWswan => (Core::MednafenWswan, Core::MednafenWswan),
              Core::MednafenLynx => (Core::MednafenLynx, Core::MednafenLynx),
@@ -263,7 +262,7 @@ index 4d054ef..637bead 100644
          }
      }
  
-@@ -63,12 +66,14 @@ impl Core {
+@@ -64,12 +67,14 @@ impl Core {
                  | Platform::Ps1
                  | Platform::Tg16
                  | Platform::Ws
@@ -279,7 +278,7 @@ index 4d054ef..637bead 100644
          }
      }
  
-@@ -97,7 +102,8 @@ impl Core {
+@@ -98,7 +103,8 @@ impl Core {
              | Core::GenesisPlusGx
              | Core::PcsxRearmed
              | Core::MednafenPceFast
@@ -289,7 +288,7 @@ index 4d054ef..637bead 100644
          }
      }
  
-@@ -112,7 +118,8 @@ impl Core {
+@@ -113,7 +119,8 @@ impl Core {
              | Core::PcsxRearmed
              | Core::MednafenPceFast
              | Core::MednafenWswan
@@ -300,20 +299,20 @@ index 4d054ef..637bead 100644
      }
  }
 diff --git a/crates/slot-store/src/lib.rs b/crates/slot-store/src/lib.rs
-index be22fd4..fb8f736 100644
+index df07b5a..787e76b 100644
 --- a/crates/slot-store/src/lib.rs
 +++ b/crates/slot-store/src/lib.rs
-@@ -20,6 +20,7 @@ mod guides;
- pub mod ini;
- pub mod lynx;
+@@ -22,6 +22,7 @@ pub mod lynx;
+ #[cfg(feature = "nds")]
+ mod nds_header;
  pub mod nes;
 +pub mod ngp;
  pub mod overlay;
- #[cfg(feature = "nds")]
- mod nds_header;
-@@ -67,8 +68,8 @@ pub use retro_shader::RetroShader;
- pub use ring::{is_stamp, StateEntry, StateRing, RING_MAX};
- pub use scan::{initial, is_hidden, listing, scan, scan_platform, sort_key, Cart, StoreError};
+ mod platform;
+ mod platform_policy;
+@@ -71,8 +72,8 @@ pub use scan::{
+     StoreError,
+ };
  pub use sega_shader::{
 -    read_sega_shaders, write_sega_shaders, SegaShaders, LYNX_SHADER_FILE, PS1_SHADER_FILE,
 -    SEGA_SHADERS_FILE, TG16_SHADER_FILE, WS_SHADER_FILE,
@@ -583,10 +582,10 @@ index ce969d6..8843358 100644
      }
  }
 diff --git a/crates/slot-store/src/scan.rs b/crates/slot-store/src/scan.rs
-index 187291e..44d7a3a 100644
+index 6cb8ea5..2fb90d6 100644
 --- a/crates/slot-store/src/scan.rs
 +++ b/crates/slot-store/src/scan.rs
-@@ -30,7 +30,12 @@ impl Cart {
+@@ -31,7 +31,12 @@ impl Cart {
                      self.title = title;
                  }
              }
@@ -935,10 +934,10 @@ index 8ae043e..7528141 100644
      write_sega_shaders(d.path(), &s).expect("write");
      assert_eq!(
 diff --git a/crates/slot-ui/src/cart.rs b/crates/slot-ui/src/cart.rs
-index 5b0fd0b..54a3aca 100644
+index fc45f37..9c685c4 100644
 --- a/crates/slot-ui/src/cart.rs
 +++ b/crates/slot-ui/src/cart.rs
-@@ -142,7 +142,8 @@ pub fn gb_shell_of(cart: &Cart) -> Option<GbShell> {
+@@ -144,7 +144,8 @@ pub fn gb_shell_of(cart: &Cart) -> Option<GbShell> {
          | Platform::Ps1
          | Platform::Tg16
          | Platform::Ws
@@ -948,7 +947,7 @@ index 5b0fd0b..54a3aca 100644
          #[cfg(feature = "nds")]
          Platform::Nds => None,
          Platform::Gb | Platform::Gbc => Some(match cart.shell.map(|c| c.outline) {
-@@ -238,7 +239,7 @@ const GB_SEATED_H: u32 = 259;
+@@ -240,7 +241,7 @@ const GB_SEATED_H: u32 = 259;
  
  pub fn seated_box(platform: Platform) -> (u32, u32) {
      match platform {
@@ -957,7 +956,7 @@ index 5b0fd0b..54a3aca 100644
          Platform::Lynx => (SEATED_W, LYNX_SEATED_H),
          Platform::Ws => (SEATED_W, WS_SEATED_H),
          Platform::Ps1 => (SEATED_W, PS1_SEATED_H),
-@@ -256,7 +257,7 @@ pub fn seated_box(platform: Platform) -> (u32, u32) {
+@@ -261,7 +262,7 @@ pub fn seated_box(platform: Platform) -> (u32, u32) {
  
  pub fn cart_box(platform: Platform) -> (u32, u32) {
      let s = spec(match platform {
@@ -1001,33 +1000,33 @@ index a80e163..7af4972 100644
  }
  
 diff --git a/crates/slot-ui/tests/chrome.rs b/crates/slot-ui/tests/chrome.rs
-index e79c8c0..1e2c631 100644
+index fdd4c8d..ca679ff 100644
 --- a/crates/slot-ui/tests/chrome.rs
 +++ b/crates/slot-ui/tests/chrome.rs
-@@ -42,7 +42,7 @@ fn both() -> [(&'static str, Cart); 2] {
- fn label_band(c: &Cart) -> (f32, f32) {
-     let (y, h) = match c.platform {
+@@ -46,7 +46,7 @@ fn label_band(c: &Cart) -> (f32, f32) {
          Platform::Gba | Platform::Gbav => (LABEL_Y as f32, LABEL_H as f32),
+         #[cfg(feature = "nds")]
+         Platform::Nds => (slot_ui::DS_LABEL_Y as f32, slot_ui::DS_LABEL_H as f32),
 -        Platform::Gb | Platform::Gbc | Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms | Platform::Md | Platform::Ps1 | Platform::Tg16 | Platform::Ws | Platform::Lynx => (GB_LABEL_Y as f32, GB_LABEL_H as f32),
 +        Platform::Gb | Platform::Gbc | Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms | Platform::Md | Platform::Ps1 | Platform::Tg16 | Platform::Ws | Platform::Lynx | Platform::Ngp => (GB_LABEL_Y as f32, GB_LABEL_H as f32),
      };
      let k = seated_box(c.platform).1 as f32 / cart_box(c.platform).1 as f32;
      (y * k, h * k)
 diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
-index d6548f7..2e158a0 100644
+index 81f8335..789e8be 100644
 --- a/crates/slot/src/app.rs
 +++ b/crates/slot/src/app.rs
-@@ -3288,7 +3288,8 @@ impl App {
+@@ -3480,7 +3480,8 @@ impl App {
              | Platform::Ps1
              | Platform::Tg16
              | Platform::Ws
--            | Platform::Lynx => {
+-            | Platform::Lynx => Vec::new(),
 +            | Platform::Lynx
-+            | Platform::Ngp => {
-                 Vec::new()
-             }
++            | Platform::Ngp => Vec::new(),
              _ if platform.hardware() == Platform::Gba && !self.framed_panel() => Vec::new(),
-@@ -3328,7 +3329,8 @@ impl App {
+             _ => self
+                 .root()
+@@ -3519,7 +3520,8 @@ impl App {
              | Platform::Ps1
              | Platform::Tg16
              | Platform::Ws
@@ -1037,7 +1036,7 @@ index d6548f7..2e158a0 100644
              #[cfg(feature = "nds")]
              Platform::Nds => &mut self.state.bezel_gba,
              Platform::Gb => &mut self.state.bezel_gb,
-@@ -3347,7 +3349,8 @@ impl App {
+@@ -3539,7 +3541,8 @@ impl App {
              | Platform::Ps1
              | Platform::Tg16
              | Platform::Ws
@@ -1047,7 +1046,7 @@ index d6548f7..2e158a0 100644
              #[cfg(feature = "nds")]
              Platform::Nds => &self.state.bezel_gba,
              Platform::Gb => &self.state.bezel_gb,
-@@ -4927,6 +4930,7 @@ impl App {
+@@ -5229,6 +5232,7 @@ impl App {
              Platform::Tg16 => self.sega_shaders.tg16,
              Platform::Ws => crate::ws_load::drawn_shader(self.sega_shaders.ws, self.vertical),
              Platform::Lynx => self.sega_shaders.lynx,
@@ -1055,7 +1054,7 @@ index d6548f7..2e158a0 100644
          }
      }
  
-@@ -4978,7 +4982,8 @@ impl App {
+@@ -5280,7 +5284,8 @@ impl App {
              | Platform::Ps1
              | Platform::Tg16
              | Platform::Ws
@@ -1065,7 +1064,7 @@ index d6548f7..2e158a0 100644
          }
      }
  
-@@ -6296,6 +6301,7 @@ impl App {
+@@ -7445,6 +7450,7 @@ impl App {
              Platform::Tg16 => (&mut self.sega_shaders.tg16, &Shader::RETRO[..]),
              Platform::Ws => (&mut self.sega_shaders.ws, &Shader::GG[..]),
              Platform::Lynx => (&mut self.sega_shaders.lynx, &Shader::RETRO[..]),
@@ -1073,7 +1072,7 @@ index d6548f7..2e158a0 100644
          };
          *shader = shader.step(choices, right);
          let said = match *shader {
-@@ -6361,7 +6367,8 @@ impl App {
+@@ -7510,7 +7516,8 @@ impl App {
                  | Platform::Ps1
                  | Platform::Tg16
                  | Platform::Ws
@@ -1083,7 +1082,7 @@ index d6548f7..2e158a0 100644
              };
              self.change_setting(row, true);
              let said = match self.colour_correction() {
-@@ -6896,7 +6903,8 @@ impl App {
+@@ -8067,7 +8074,8 @@ impl App {
              | Platform::Ps1
              | Platform::Tg16
              | Platform::Ws
@@ -1093,7 +1092,7 @@ index d6548f7..2e158a0 100644
          };
          let k = (self.blank_s / BLANK_WARM_S).min(1.0);
          let level = BLANK_DIM + (1.0 - BLANK_DIM) * (1.0 - (1.0 - k) * (1.0 - k));
-@@ -14620,7 +14628,8 @@ fn bezel_slot(platform: Platform) -> usize {
+@@ -16760,7 +16768,8 @@ fn bezel_slot(platform: Platform) -> usize {
          | Platform::Ps1
          | Platform::Tg16
          | Platform::Ws
@@ -1104,10 +1103,10 @@ index d6548f7..2e158a0 100644
          Platform::Nds => 0,
          Platform::Gb => 1,
 diff --git a/crates/slot/src/core.rs b/crates/slot/src/core.rs
-index c3cf73c..7623c94 100644
+index ac1c25f..60cd97f 100644
 --- a/crates/slot/src/core.rs
 +++ b/crates/slot/src/core.rs
-@@ -261,7 +261,8 @@ pub fn colour_option(
+@@ -246,7 +246,8 @@ pub fn colour_option(
          | Core::PcsxRearmed
          | Core::MednafenPceFast
          | Core::MednafenWswan
@@ -1208,10 +1207,10 @@ index 4a139da..8d25101 100644
              Platform::Gg => 1,
              Platform::Sms => 2,
 diff --git a/crates/slot/src/root.rs b/crates/slot/src/root.rs
-index d857d13..9b0c8d3 100644
+index 0ea3067..9ed314d 100644
 --- a/crates/slot/src/root.rs
 +++ b/crates/slot/src/root.rs
-@@ -30,6 +30,7 @@ pub const DIRS: &[&str] = &[
+@@ -32,6 +32,7 @@ pub const DIRS: &[&str] = &[
      "Games/TG16",
      "Games/WS",
      "Games/Lynx",
@@ -1219,7 +1218,7 @@ index d857d13..9b0c8d3 100644
      "Labels",
      "Labels/GBA",
      "Labels/GBAV",
-@@ -47,6 +48,7 @@ pub const DIRS: &[&str] = &[
+@@ -49,6 +50,7 @@ pub const DIRS: &[&str] = &[
      "Labels/TG16",
      "Labels/WS",
      "Labels/Lynx",
@@ -1227,7 +1226,7 @@ index d857d13..9b0c8d3 100644
      "Overlays",
      "Overlays/GBA",
      "Overlays/GB",
-@@ -67,6 +69,7 @@ pub const DIRS: &[&str] = &[
+@@ -69,6 +71,7 @@ pub const DIRS: &[&str] = &[
      "Saves/TG16",
      "Saves/WS",
      "Saves/Lynx",
@@ -1235,7 +1234,7 @@ index d857d13..9b0c8d3 100644
      #[cfg(feature = "nds")]
      "Saves/NDS",
      "States",
-@@ -83,6 +86,7 @@ pub const DIRS: &[&str] = &[
+@@ -85,6 +88,7 @@ pub const DIRS: &[&str] = &[
      "States/TG16",
      "States/WS",
      "States/Lynx",
@@ -1289,19 +1288,6 @@ index 8a762d8..d053283 100644
          };
          assert_eq!(picture_choices(platform), want, "{platform:?}");
      }
-diff --git a/crates/slot/tests/gpsp.rs b/crates/slot/tests/gpsp.rs
-index 297bffe..966b6e5 100644
---- a/crates/slot/tests/gpsp.rs
-+++ b/crates/slot/tests/gpsp.rs
-@@ -221,7 +221,7 @@ fn both_cores_are_told_about_colour_correction_in_their_own_words() {
-             );
-         }
-         let theirs = match which {
--            Core::Mgba | Core::Fceumm | Core::Nestopia | Core::Snes9x | Core::Snes9x2005Plus | Core::GenesisPlusGx | Core::PcsxRearmed | Core::MednafenPceFast | Core::MednafenWswan | Core::MednafenLynx => "gpsp_color_correction",
-+            Core::Mgba | Core::Fceumm | Core::Nestopia | Core::Snes9x | Core::Snes9x2005Plus | Core::GenesisPlusGx | Core::PcsxRearmed | Core::MednafenPceFast | Core::MednafenWswan | Core::MednafenLynx | Core::MednafenNgp => "gpsp_color_correction",
-             Core::Gpsp => "mgba_color_correction",
-             Core::Gambatte => "gambatte_gbc_color_correction",
-         };
 diff --git a/crates/slot/tests/ngp_common/mod.rs b/crates/slot/tests/ngp_common/mod.rs
 new file mode 100644
 index 0000000..9616505

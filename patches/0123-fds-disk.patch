@@ -74,7 +74,7 @@ index 3d30d5d..31d28c8 100644
          if let Some(toast) = toast {
              self.hud.toast(Toast::Disc(toast), self.now());
 diff --git a/crates/slot/src/emu.rs b/crates/slot/src/emu.rs
-index 78650cf..7998ecf 100644
+index c3c0e04..bd19950 100644
 --- a/crates/slot/src/emu.rs
 +++ b/crates/slot/src/emu.rs
 @@ -89,6 +89,7 @@ enum Cmd {
@@ -85,7 +85,7 @@ index 78650cf..7998ecf 100644
  }
  
  struct Shared {
-@@ -126,6 +127,7 @@ struct Shared {
+@@ -127,6 +128,7 @@ struct Shared {
      clock: Mutex<Clock>,
      clocked: Condvar,
      disc_event: Mutex<Option<DiscEvent>>,
@@ -93,7 +93,7 @@ index 78650cf..7998ecf 100644
      flash: Mutex<Option<crate::ngp_flash::Seat>>,
  }
  
-@@ -214,6 +216,7 @@ impl EmuHandle {
+@@ -241,6 +243,7 @@ impl EmuHandle {
              clock: Mutex::new(Clock::default()),
              clocked: Condvar::new(),
              disc_event: Mutex::new(None),
@@ -101,7 +101,7 @@ index 78650cf..7998ecf 100644
              flash: Mutex::new(None),
          });
          let (tx, rx) = channel();
-@@ -472,6 +475,10 @@ impl EmuHandle {
+@@ -504,6 +507,10 @@ impl EmuHandle {
          request(&self.cmds, &self.shared, Cmd::NextDisc);
      }
  
@@ -112,7 +112,7 @@ index 78650cf..7998ecf 100644
      pub fn take_disc_event(&self) -> Option<DiscEvent> {
          self.shared.disc_event.lock().ok()?.take()
      }
-@@ -602,6 +609,15 @@ impl Worker {
+@@ -634,6 +641,15 @@ impl Worker {
          }
      }
  
@@ -128,7 +128,7 @@ index 78650cf..7998ecf 100644
      fn for_core(&self, state: Vec<u8>) -> Vec<u8> {
          match self.player {
              Some(_) if !link_state::is_pair(&state) => link_state::pair(&state),
-@@ -857,6 +873,7 @@ impl Worker {
+@@ -888,6 +904,7 @@ impl Worker {
                          turbo_frame,
                      );
                      turbo_frame = turbo_frame.wrapping_add(1);
@@ -136,7 +136,7 @@ index 78650cf..7998ecf 100644
                      core.set_frame_skip(!last);
                      let frame_began = Instant::now();
                      match cable.as_mut() {
-@@ -899,6 +916,9 @@ impl Worker {
+@@ -930,6 +947,9 @@ impl Worker {
                          }
                          None => core.run_frame(input),
                      }
@@ -146,14 +146,14 @@ index 78650cf..7998ecf 100644
                      let took = frame_began.elapsed();
                      if last {
                          drawn = took;
-@@ -1113,6 +1133,7 @@ impl Worker {
+@@ -1150,6 +1170,7 @@ impl Worker {
                  core.next_disc();
                  self.keep_disc_event(core);
              }
 +            Cmd::FlipDisk => crate::fds_disk::start(&self.shared.fds_flip, core),
              Cmd::Refresh => match core.serialize() {
                  Ok(state) => {
-                     core.set_frame_skip(true);
+                     self.shared.cuts.fetch_add(1, Ordering::Relaxed);
 diff --git a/crates/slot/src/fds_disk.rs b/crates/slot/src/fds_disk.rs
 new file mode 100644
 index 0000000..11ac8f7
@@ -259,22 +259,22 @@ index 0000000..11ac8f7
 +    Some(DiscEvent::Side(side))
 +}
 diff --git a/crates/slot/src/lib.rs b/crates/slot/src/lib.rs
-index e3cd7ed..75b059b 100644
+index f06d96b..b9b8bc5 100644
 --- a/crates/slot/src/lib.rs
 +++ b/crates/slot/src/lib.rs
-@@ -39,6 +39,7 @@ pub mod face_builder;
- pub mod fetch_art;
- pub mod fetch_faces;
+@@ -39,6 +39,7 @@ pub mod editing;
+ pub mod emu;
+ pub mod face_builder;
  pub mod fast_scroll_trace;
 +pub mod fds_disk;
+ pub mod fetch_art;
+ pub mod fetch_faces;
  pub mod frame_trace;
- pub mod frames;
- pub mod frontend;
 diff --git a/crates/slot/src/session.rs b/crates/slot/src/session.rs
-index 3444c2a..2130af2 100644
+index 42f3155..b84af65 100644
 --- a/crates/slot/src/session.rs
 +++ b/crates/slot/src/session.rs
-@@ -306,6 +306,11 @@ impl Session {
+@@ -326,6 +326,11 @@ impl Session {
              Action::RewindStop => self.rewinding = false,
              Action::FfStart if !menu_open => self.fast = true,
              Action::FfStop => self.fast = false,

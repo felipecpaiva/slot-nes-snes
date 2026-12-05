@@ -70,10 +70,10 @@ index 8843358..4d426ad 100644
 +    }
  }
 diff --git a/crates/slot/src/core.rs b/crates/slot/src/core.rs
-index 7623c94..05f0359 100644
+index 60cd97f..0965088 100644
 --- a/crates/slot/src/core.rs
 +++ b/crates/slot/src/core.rs
-@@ -148,7 +148,7 @@ fn open_named(
+@@ -133,7 +133,7 @@ fn open_named(
      paths: &[PathBuf],
  ) -> Option<Box<dyn RetroCore>> {
      let bios = root::bios_dir(root);
@@ -83,10 +83,10 @@ index 7623c94..05f0359 100644
          if !path.exists() {
              continue;
 diff --git a/crates/slot/src/emu.rs b/crates/slot/src/emu.rs
-index 0be3115..78650cf 100644
+index d87cb94..c3c0e04 100644
 --- a/crates/slot/src/emu.rs
 +++ b/crates/slot/src/emu.rs
-@@ -126,6 +126,7 @@ struct Shared {
+@@ -127,6 +127,7 @@ struct Shared {
      clock: Mutex<Clock>,
      clocked: Condvar,
      disc_event: Mutex<Option<DiscEvent>>,
@@ -94,7 +94,7 @@ index 0be3115..78650cf 100644
  }
  
  #[derive(Default)]
-@@ -213,6 +214,7 @@ impl EmuHandle {
+@@ -240,6 +241,7 @@ impl EmuHandle {
              clock: Mutex::new(Clock::default()),
              clocked: Condvar::new(),
              disc_event: Mutex::new(None),
@@ -102,7 +102,7 @@ index 0be3115..78650cf 100644
          });
          let (tx, rx) = channel();
          let worker = Worker {
-@@ -474,6 +476,10 @@ impl EmuHandle {
+@@ -506,6 +508,10 @@ impl EmuHandle {
          self.shared.disc_event.lock().ok()?.take()
      }
  
@@ -113,7 +113,7 @@ index 0be3115..78650cf 100644
      pub fn snapshot(&self) -> EmuSnapshot {
          EmuSnapshot {
              cmds: self.cmds.clone(),
-@@ -1078,6 +1084,8 @@ impl Worker {
+@@ -1114,6 +1120,8 @@ impl Worker {
          if dropped > 0 || starved > 0 || xruns > 0 || crate::session::trace() {
              eprintln!("slot: audio: {dropped} samples dropped, {starved} starved, {xruns} xruns");
          }
@@ -122,7 +122,7 @@ index 0be3115..78650cf 100644
      }
  
      fn apply(
-@@ -1120,6 +1128,9 @@ impl Worker {
+@@ -1158,6 +1166,9 @@ impl Worker {
                  Err(e) => eprintln!("slot: refresh: {e}"),
              },
              Cmd::Sav(reply) => {
@@ -133,16 +133,16 @@ index 0be3115..78650cf 100644
              }
              Cmd::Thumb(reply) => {
 diff --git a/crates/slot/src/lib.rs b/crates/slot/src/lib.rs
-index 97d5ac9..026b52f 100644
+index 79d1657..fa0054e 100644
 --- a/crates/slot/src/lib.rs
 +++ b/crates/slot/src/lib.rs
-@@ -55,6 +55,7 @@ pub mod loading_mark;
+@@ -60,6 +60,7 @@ pub mod loading_mark;
+ pub mod lynx_turn;
  pub mod network_faces;
  pub mod networks;
- pub mod lynx_turn;
 +pub mod ngp_flash;
  pub mod no_state;
- pub mod pal_speed;
+ pub mod overlay;
  pub mod pacer;
 diff --git a/crates/slot/src/ngp_flash.rs b/crates/slot/src/ngp_flash.rs
 new file mode 100644
@@ -336,18 +336,18 @@ index 0000000..ba6057b
 +    }
 +}
 diff --git a/crates/slot/src/session.rs b/crates/slot/src/session.rs
-index dfe88cf..e771445 100644
+index aeb3644..73a4f4d 100644
 --- a/crates/slot/src/session.rs
 +++ b/crates/slot/src/session.rs
-@@ -626,6 +626,7 @@ impl Session {
+@@ -644,6 +644,7 @@ impl Session {
                      false => persist::read_resume(&root, platform, core, &stem),
                  };
                  launch("resume state read");
 +                crate::ngp_flash::stage(&root, platform, &rom);
                  let palette = crate::core::palette_for(chosen, platform, &rom, player);
-                 let mut opened = open_core(
-                     &root, core, platform, serial, colour, blending, palette, player,
-@@ -688,6 +689,7 @@ impl Session {
+                 let mut opened = open_core(&root, core, platform, serial, colour, palette, player);
+                 crate::core::apply_game_boy_player(&mut *opened.core, core, platform, &rom);
+@@ -705,6 +706,7 @@ impl Session {
              sav.flatten(),
              resume.flatten(),
          );
@@ -355,14 +355,14 @@ index dfe88cf..e771445 100644
          let emu = match loaded.player.filter(|_| loaded.platform == Platform::Gba) {
              Some(p) => EmuHandle::spawn_linked(core, rom, ring, sav, resume, p),
              None => EmuHandle::spawn(core, rom, ring, sav, resume),
-@@ -699,6 +701,7 @@ impl Session {
+@@ -716,6 +718,7 @@ impl Session {
              emu.refuse_resume();
          }
-         self.app.set_resume_unread(resume_unread);
+         self.app.set_resume_unread(resume_unread || loaded.switched);
 +        emu.keep_flash(flash);
          emu.set_volume(self.app.output_volume());
          emu.set_driven(self.driven);
-         emu.set_native_pal(self.app.native_pal(loaded.platform));
+         emu.set_fixed_present(self.fixed_present);
 diff --git a/crates/slot/tests/ngp_flash.rs b/crates/slot/tests/ngp_flash.rs
 new file mode 100644
 index 0000000..2291c52

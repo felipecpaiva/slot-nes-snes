@@ -37,7 +37,7 @@ fi
 ci_timing="slot:emu slot:audio slot:core slot:snes_ff slot:snes_rewind slot-gfx:pipeline slot-gfx:retro_pipeline slot-gfx:gg_lcd slot:render_shelf slot:render_shelves slot:pal_pacing_clock slot:pal_pacing slot:render_layout_golden slot:nds_emu"
 # Upstream's render_layout_golden.rs (v1.15) hashes whole frames against a fixture recorded on upstream's machine, and the
 # runner's GPU renders other pixels (PR 196), so it is information only on CI like the other pixel tests above; locally
-# it gates, with our two settings-long-list hashes (ADR 0112).
+# it gates. Since v1.16.0 build/slot passes it with upstream's own fixture (ADR 0113).
 # Upstream's nds_emu.rs (v1.15) times how far a worker steps ahead of its caller and failed
 # stepping_ahead_overlaps_the_core_with_the_caller on the runner (PR 196, run 42816683879); it passes here, so it gates locally only.
 # Upstream's render_in_game_menu.rs steps its menu by wall-clock frame time (Frontend::advance). On the

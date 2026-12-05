@@ -1,0 +1,67 @@
+# 0113. Rebase the patch set onto slot v1.16.0
+
+- Status: Accepted. Amends [0112](0112-rebase-to-slot-v1-15-2.md) when accepted
+- Date: 2026-12-05
+- Deciders: maintainer (Felipe Paiva)
+- Related: [REBASE.md](../REBASE.md), [ADR 0110](0110-rebase-to-slot-v1-14-0.md), [ADR 0112](0112-rebase-to-slot-v1-15-2.md), `SLOT_PIN`, patch 0167
+
+## Context
+
+Upstream tagged v1.15.3 and v1.16.0 (commit 8fbc608, tarball sha256 a3b25086...14bf): 49 commits and 300 files past
+v1.15.2. `MGBA_COMMIT`, `GPSP_COMMIT` and `GAMBATTE_COMMIT` did not move; only the DS core recipe changed, so no host
+core rebuilds and the `gpsp_*` and `gambatte_*` pins stay. The dry run stops at patch 0002, so this is a heavy rebase.
+Upstream no longer accepts pull requests, so nothing here is offered back.
+
+One upstream commit (`42694765`, "Format the workspace with rustfmt") reformats 166 files, which would make most of our
+patches conflict on whitespace alone. It is exactly `cargo fmt --all` of its parent (checked: formatting `03b1de99`
+gives the same tree), so the move was done in three steps:
+
+1. Cherry-pick the 166 patches (the old `rustfmt-1-15-2` patch is dropped) onto `03b1de99`, the commit before the format.
+2. Carry each commit across the format commit mechanically: the tree is upstream's formatted tree plus our changed
+   files, each run through rustfmt. Upstream test files are never reflowed (their named exceptions are single lines,
+   see `check-upstream-tests.sh`): our edit is merged into upstream's formatted file. A few files of ours do not parse
+   in the middle of the series (the glued names ADR 0110 lists, repaired by patch 0157); they stay unformatted until then.
+3. Cherry-pick the result onto v1.16.0 and add one adaptation patch (0167, `adapt-to-1-16-0`).
+
+Every one of our patches is now rustfmt clean on its own, so the series needs no rustfmt patch at the end.
+
+| Upstream | What it touches in ours | What we did |
+|---|---|---|
+| 1.15.3 Auto Load State split into Resume on Insert and Resume on Power On; eject always saves | our save on eject tests turned `eject_save` off so a hand written `.sav` loads on the next insert; `scripts/device-controls.sh` and `scripts/auto-play.sh` wrote `eject_save=0` | followed upstream. The two tests turn Resume on Insert off instead (`nes_eject_save.rs`, `wswan_saves.rs`); the device scripts no longer write the key, the per game states they put back around each run keep the card's own states untouched. Our `shader_nes` and `shader_snes` lines stay the last two of `slot.state` |
+| 1.16.0 Turbo Buttons setting removed (clear Turbo A and B in Controls) | the emulator's `turbo` flag fed our `TurboMode` (pass through, turbo, off); Turbo A/B rows were hidden when the setting was off or the shelf passes X and Y through; the console Controls rows (ADR 0108) hid their Turbo rows when the setting was off; `snes_emu_input.rs` and `nes_quick_menu.rs` toggled the setting | followed upstream. The worker hands upstream's `mask_for` `pass_through || takes_xy` (the WonderSwan turned pad still asks for turbo), Turbo A/B rows are hidden only on pass through shelves (`xy_to_game`), console Turbo rows are always listed, the tests that flipped the setting now check turbo with no setting (the Turbo row test is gone with the row). `TurboMode` stays for its own tests; its `Off` arm has no caller in the worker any more |
+| 1.16.0 Frame Blending on the GPU under every core (`Ghost`, two game textures) | our variable game canvas (patch 0004 `canvas`) remade one SRC_W x SRC_H texture at the core's size | merged: `set_canvas` remakes both game textures, `upload` checks the canvas size before it turns the ring, and `Ghost::resize` remakes the blend buffers at the canvas size, so an SNES or PlayStation frame is blended at its own resolution, not squeezed to 240x160. A canvas change cuts the blend. The added shelves still have no Frame Blending row (`blending_for` answers Off for them, as in ADR 0110); now that blending no longer depends on the core, adding the row is a feature for later |
+| 1.16.0 handwritten titles on carts with no label art (`writes_by_hand`, `hand_reveal`) | the added shelves draw their own shells and title cards (`retro_face`); `writes_by_hand` would have said yes for them and Cart Studio would have animated Game Boy geometry over them | handwriting stays on the Game Boy family shapes: both functions answer no for a cart with a `retro_shell_of` shell. An added shelf cart that wears a Game Boy outline is written on like upstream's. `Cart` gained `tags`: our Cart literals and the PlayStation disc set (which takes its first disc's tags) carry it |
+| 1.15.3 Wallpaper Shelf renamed Per Shelf, `Default.png`, collections | the per shelf file is found by the rack key, which covers our shelves | no change |
+| 1.15.3 Battery Display and the settings regroup (General, System) | our CPU and Shelf Order rows sat on General before Lid Power Off | Lid Power Off follows upstream to System; CPU and Shelf Order stay on General after Game Titles, before Kid Mode. The upstream label test's named exception now places them before Kid Mode |
+| 1.15.3 tests walk menu rows by name, render without the wallpaper; the main menu opens General, Game, Controls, Screen; battery and clock sit in the top corners of the shelf menus | upstream's `render_canvas_fill.rs` no longer pins a row's height, `durability.rs` compiles again (`..SlotState::default()`), the settings-long-list frames hash as upstream's; our render tests pressed Down once to reach Screen and counted ink from the top of the frame | the render_canvas_fill, layout_golden, gpsp and durability eight field exceptions are gone from `check-upstream-tests.sh` (those files are upstream's again, apart from durability's pce and two shader lines); `check-lint.sh` no longer patches upstream's durability literal. Our render tests walk to Screen by name and count ink from the menu window down (`QUICK_EDGE`); `select_x_gba.rs`'s state is re-derived from the unpatched v1.16.0 tree plus our two shader lines |
+| 1.16.0 Kid Mode link play invites (`invite.rs`) | its core and platform byte matches are exhaustive | our cores and shelves answer 0, like the DS: they have no link cable, so an invite never names them |
+| 1.16.0 overlay docs, USB-C audio, gallery thumbnail requeue | the audio device open path (our `wake_device` before a cart opens, patch 0018) | checked, no change; DS stays behind `feature = "nds"` |
+
+## Decision
+
+1. **Follow upstream** for the Auto Load split, the Turbo Buttons removal, GPU frame blending, handwritten titles,
+   Per Shelf wallpapers and the settings regroup; ours adapts to them as the table says.
+2. **The rustfmt commit is crossed mechanically**, not by hand, and the series carries no rustfmt patch.
+3. **Frame Blending stays off the added shelves** in this move; offering it is a separate change.
+4. **CPU and Shelf Order stay on the General page.**
+
+## Consequences
+
+- One adaptation patch (0167) holds the compile and test fixes: the `tags` field, `invite.rs` arms, the removed turbo flag
+  in `console_controls.rs` and our tests, `QuickRow::ALL` (a clean merge kept upstream's count where both sides had
+  changed it to the same number, so the count was two short), the eject tests, the handwriting guard, the render tests
+  and `select_x_gba.rs` above, the CPU row test (just above Kid Mode now).
+- The both direction audit (every upstream v1.16.0 line present in the result, every line our old series added present
+  in the result, whitespace ignored) lists only the lines this ADR changes on purpose.
+- `cargo check --features nds` fails in `slot-store` on our exhaustive matches without DS arms; that was so on v1.15.2
+  too and is unchanged.
+
+## Lessons
+
+- A release that reformats the whole workspace can be crossed with no conflicts: check the format commit is pure
+  `cargo fmt` of its parent, cherry-pick onto the parent, then rebuild each commit as the formatted tree plus our files
+  through rustfmt (upstream test files merged, never reflowed).
+- A clean merge is not a correct merge for counts: two sides that change `ALL: [QuickRow; N]` to the same N merge
+  silently. Count array lengths after every heavy rebase (`cargo check --all-targets` finds them).
+- When upstream moves a function, a conflict at its old place hides that our edit must move with it (`may_rewind`);
+  the audit's missing added lines found none left after the fix.

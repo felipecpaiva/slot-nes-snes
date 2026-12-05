@@ -25,7 +25,7 @@ The Screen page layout follows nelynes/slotPlus 92b7022 (GPL-3.0).
  crates/slot-store/src/core_policy.rs         |  12 +-
  crates/slot-store/src/lib.rs                 |   1 +
  crates/slot-store/src/platform.rs            |   5 +
- crates/slot-store/src/platform_policy.rs     |  49 +++--
+ crates/slot-store/src/platform_policy.rs     |  48 +++--
  crates/slot-store/src/scan.rs                |   2 +-
  crates/slot-store/src/sega_shader.rs         |  10 +-
  crates/slot-store/tests/core_pairs.rs        |   4 +-
@@ -49,14 +49,13 @@ The Screen page layout follows nelynes/slotPlus 92b7022 (GPL-3.0).
  crates/slot/src/root.rs                      |   4 +
  crates/slot/src/snes_input.rs                |   3 +-
  crates/slot/tests/crop_overscan.rs           |   1 +
- crates/slot/tests/gpsp.rs                    |   2 +-
  crates/slot/tests/md_emu.rs                  |   2 +-
  crates/slot/tests/ps1_screen.rs              |   4 +-
  crates/slot/tests/sega_quick_shader.rs       |   7 +-
  crates/slot/tests/snes_select.rs             |   3 +-
  crates/slot/tests/system_picture.rs          |   1 +
  crates/slot/tests/tg16_screen.rs             | 188 +++++++++++++++++++
- 36 files changed, 581 insertions(+), 85 deletions(-)
+ 35 files changed, 579 insertions(+), 84 deletions(-)
  create mode 100644 crates/slot-store/tests/tg16_platform.rs
  create mode 100644 crates/slot/tests/tg16_screen.rs
 
@@ -81,7 +80,7 @@ index 16714b6..81d09d9 100644
              Platform::Nds => &GameButton::ALL,
          }
 diff --git a/crates/slot-store/src/core.rs b/crates/slot-store/src/core.rs
-index 10c2b2f..07ab9b6 100644
+index d9b7633..0ff1b02 100644
 --- a/crates/slot-store/src/core.rs
 +++ b/crates/slot-store/src/core.rs
 @@ -17,6 +17,7 @@ pub enum Core {
@@ -136,7 +135,7 @@ index 10c2b2f..07ab9b6 100644
              },
              Core::Gambatte => match platform {
                  Platform::Gb | Platform::Gbc => true,
-@@ -117,7 +123,8 @@ impl Core {
+@@ -118,7 +124,8 @@ impl Core {
                  | Platform::Gg
                  | Platform::Sms
                  | Platform::Md
@@ -146,7 +145,7 @@ index 10c2b2f..07ab9b6 100644
              },
              Core::Snes9x | Core::Snes9x2005Plus => match platform {
                  Platform::Snes => true,
-@@ -128,7 +135,8 @@ impl Core {
+@@ -129,7 +136,8 @@ impl Core {
                  | Platform::Gg
                  | Platform::Sms
                  | Platform::Md
@@ -156,7 +155,7 @@ index 10c2b2f..07ab9b6 100644
              },
              Core::GenesisPlusGx => match platform {
                  Platform::Gg | Platform::Sms | Platform::Md => true,
-@@ -137,7 +145,8 @@ impl Core {
+@@ -138,7 +146,8 @@ impl Core {
                  | Platform::Gbc
                  | Platform::Nes
                  | Platform::Snes
@@ -166,7 +165,7 @@ index 10c2b2f..07ab9b6 100644
              },
              Core::PcsxRearmed => match platform {
                  Platform::Ps1 => true,
-@@ -148,7 +157,20 @@ impl Core {
+@@ -149,7 +158,20 @@ impl Core {
                  | Platform::Snes
                  | Platform::Gg
                  | Platform::Sms
@@ -188,16 +187,16 @@ index 10c2b2f..07ab9b6 100644
              },
              #[cfg(feature = "nds")]
              Core::Dsperate => false,
-@@ -163,6 +185,7 @@ impl Core {
-             Platform::Snes => [Core::Snes9x, Core::Snes9x2005Plus],
-             Platform::Gg | Platform::Sms | Platform::Md => [Core::GenesisPlusGx, Core::GenesisPlusGx],
+@@ -166,6 +188,7 @@ impl Core {
+                 [Core::GenesisPlusGx, Core::GenesisPlusGx]
+             }
              Platform::Ps1 => Core::PcsxRearmed,
 +            Platform::Tg16 => Core::MednafenPceFast,
              #[cfg(feature = "nds")]
              Platform::Nds => [Core::Dsperate, Core::Dsperate],
          }
 diff --git a/crates/slot-store/src/core_policy.rs b/crates/slot-store/src/core_policy.rs
-index d179289..06f2ddc 100644
+index 884870a..897e0f8 100644
 --- a/crates/slot-store/src/core_policy.rs
 +++ b/crates/slot-store/src/core_policy.rs
 @@ -2,7 +2,7 @@ use crate::core::Core;
@@ -208,8 +207,8 @@ index d179289..06f2ddc 100644
 +    pub const EVERY: [Core; 9] = [
          Core::Mgba,
          Core::Gpsp,
-         Core::Gambatte, Core::Fceumm,
-@@ -11,6 +11,7 @@ impl Core {
+         Core::Gambatte,
+@@ -12,6 +12,7 @@ impl Core {
          Core::Snes9x2005Plus,
          Core::GenesisPlusGx,
          Core::PcsxRearmed,
@@ -217,7 +216,7 @@ index d179289..06f2ddc 100644
      ];
  
      pub fn option_prefix(self) -> &'static str {
-@@ -24,6 +25,7 @@ impl Core {
+@@ -25,6 +26,7 @@ impl Core {
              Core::Snes9x2005Plus => "snes9x_2005",
              Core::GenesisPlusGx => "genesis_plus_gx",
              Core::PcsxRearmed => "pcsx_rearmed",
@@ -225,7 +224,7 @@ index d179289..06f2ddc 100644
          }
      }
  
-@@ -35,6 +37,7 @@ impl Core {
+@@ -36,6 +38,7 @@ impl Core {
              Core::Snes9x | Core::Snes9x2005Plus => (Core::Snes9x, Core::Snes9x2005Plus),
              Core::GenesisPlusGx => (Core::GenesisPlusGx, Core::GenesisPlusGx),
              Core::PcsxRearmed => (Core::PcsxRearmed, Core::PcsxRearmed),
@@ -233,7 +232,7 @@ index d179289..06f2ddc 100644
          }
      }
  
-@@ -51,9 +54,11 @@ impl Core {
+@@ -52,9 +55,11 @@ impl Core {
                  | Platform::Snes
                  | Platform::Sms
                  | Platform::Md
@@ -246,7 +245,7 @@ index d179289..06f2ddc 100644
          }
      }
  
-@@ -70,7 +75,8 @@ impl Core {
+@@ -71,7 +76,8 @@ impl Core {
              | Core::Nestopia
              | Core::Snes9x2005Plus
              | Core::GenesisPlusGx
@@ -257,11 +256,11 @@ index d179289..06f2ddc 100644
      }
  }
 diff --git a/crates/slot-store/src/lib.rs b/crates/slot-store/src/lib.rs
-index bced942..9d817ce 100644
+index 1338a23..a287ad7 100644
 --- a/crates/slot-store/src/lib.rs
 +++ b/crates/slot-store/src/lib.rs
-@@ -66,6 +66,7 @@ pub use ring::{is_stamp, StateEntry, StateRing, RING_MAX};
- pub use scan::{initial, is_hidden, listing, scan, scan_platform, sort_key, Cart, StoreError};
+@@ -70,6 +70,7 @@ pub use scan::{
+ };
  pub use sega_shader::{
      read_sega_shaders, write_sega_shaders, SegaShaders, PS1_SHADER_FILE, SEGA_SHADERS_FILE,
 +    TG16_SHADER_FILE,
@@ -313,7 +312,7 @@ index 5e043e7..f6074a3 100644
              Platform::Nds => (256, 192),
          }
 diff --git a/crates/slot-store/src/platform_policy.rs b/crates/slot-store/src/platform_policy.rs
-index a82acc1..0328738 100644
+index 2fc2ca5..b64b7fe 100644
 --- a/crates/slot-store/src/platform_policy.rs
 +++ b/crates/slot-store/src/platform_policy.rs
 @@ -3,7 +3,7 @@ use crate::platform::Platform;
@@ -333,7 +332,7 @@ index a82acc1..0328738 100644
      ];
  
      pub fn has_gb_palettes(self) -> bool {
-@@ -24,7 +25,8 @@ impl Platform {
+@@ -25,7 +26,8 @@ impl Platform {
              | Platform::Gg
              | Platform::Sms
              | Platform::Md
@@ -343,7 +342,7 @@ index a82acc1..0328738 100644
              Platform::Gb | Platform::Gbc => true,
          }
      }
-@@ -32,7 +34,12 @@ impl Platform {
+@@ -33,7 +35,12 @@ impl Platform {
      pub fn owns_shoulders(self) -> bool {
          match self {
              Platform::Gba | Platform::GbavSnes | Platform::Md | Platform::Ps1 => false,
@@ -357,7 +356,7 @@ index a82acc1..0328738 100644
          }
      }
  
-@@ -44,7 +51,8 @@ impl Platform {
+@@ -45,7 +52,8 @@ impl Platform {
              | Platform::Gbc
              | Platform::Nes
              | Platform::Gg
@@ -367,7 +366,7 @@ index a82acc1..0328738 100644
          }
      }
  
-@@ -56,7 +64,8 @@ impl Platform {
+@@ -57,7 +65,8 @@ impl Platform {
              | Platform::Gbc
              | Platform::Nes
              | Platform::Gg
@@ -377,13 +376,12 @@ index a82acc1..0328738 100644
          }
      }
  
-@@ -66,21 +75,22 @@ impl Platform {
+@@ -67,21 +76,21 @@ impl Platform {
              Platform::Gb | Platform::Gbc => Some((Core::Mgba, Core::Gambatte)),
              Platform::Nes => Some((Core::Fceumm, Core::Nestopia)),
              Platform::Snes => Some((Core::Snes9x, Core::Snes9x2005Plus)),
 -            Platform::Gg | Platform::Sms | Platform::Md | Platform::Ps1 => None,
-+            Platform::Gg | Platform::Sms | Platform::Md | Platform::Ps1
-+            | Platform::Tg16 => None,
++            Platform::Gg | Platform::Sms | Platform::Md | Platform::Ps1 | Platform::Tg16 => None,
          }
      }
  
@@ -403,7 +401,7 @@ index a82acc1..0328738 100644
              Platform::Gba
              | Platform::Gb
              | Platform::Gbc
-@@ -96,15 +106,18 @@ impl Platform {
+@@ -97,15 +106,18 @@ impl Platform {
              Platform::Gba => &Shader::GBA,
              Platform::Gb | Platform::Gbc => &Shader::GB,
              Platform::Gg => &Shader::GG,
@@ -426,7 +424,7 @@ index a82acc1..0328738 100644
              Platform::Gba
              | Platform::Gb
              | Platform::Gbc
-@@ -126,7 +139,8 @@ impl Platform {
+@@ -127,7 +139,8 @@ impl Platform {
              | Platform::Snes
              | Platform::Gg
              | Platform::Sms
@@ -436,7 +434,7 @@ index a82acc1..0328738 100644
          }
      }
  
-@@ -140,7 +154,8 @@ impl Platform {
+@@ -141,7 +154,8 @@ impl Platform {
              | Platform::Snes
              | Platform::Gg
              | Platform::Sms
@@ -446,7 +444,7 @@ index a82acc1..0328738 100644
          }
      }
  
-@@ -154,7 +169,8 @@ impl Platform {
+@@ -155,7 +169,8 @@ impl Platform {
              | Platform::Snes
              | Platform::Gg
              | Platform::Sms
@@ -456,7 +454,7 @@ index a82acc1..0328738 100644
          }
      }
  
-@@ -168,7 +184,8 @@ impl Platform {
+@@ -169,7 +184,8 @@ impl Platform {
              | Platform::Snes
              | Platform::Gg
              | Platform::Sms
@@ -467,10 +465,10 @@ index a82acc1..0328738 100644
      }
  }
 diff --git a/crates/slot-store/src/scan.rs b/crates/slot-store/src/scan.rs
-index f6f64f1..0305719 100644
+index dfea20c..2f17db5 100644
 --- a/crates/slot-store/src/scan.rs
 +++ b/crates/slot-store/src/scan.rs
-@@ -30,7 +30,7 @@ impl Cart {
+@@ -31,7 +31,7 @@ impl Cart {
                      self.title = title;
                  }
              }
@@ -794,10 +792,10 @@ index 0000000..777b588
 +    assert_eq!(read_sega_shaders(d.path()).tg16, Shader::Off);
 +}
 diff --git a/crates/slot-ui/src/cart.rs b/crates/slot-ui/src/cart.rs
-index 6532268..3bacdab 100644
+index 57160ad..b0128c2 100644
 --- a/crates/slot-ui/src/cart.rs
 +++ b/crates/slot-ui/src/cart.rs
-@@ -138,7 +138,8 @@ pub fn gb_shell_of(cart: &Cart) -> Option<GbShell> {
+@@ -140,7 +140,8 @@ pub fn gb_shell_of(cart: &Cart) -> Option<GbShell> {
          | Platform::Gg
          | Platform::Sms
          | Platform::Md
@@ -807,15 +805,15 @@ index 6532268..3bacdab 100644
          #[cfg(feature = "nds")]
          Platform::Nds => None,
          Platform::Gb | Platform::Gbc => Some(match cart.shell.map(|c| c.outline) {
-@@ -240,6 +241,7 @@ pub fn seated_box(platform: Platform) -> (u32, u32) {
+@@ -242,6 +243,7 @@ pub fn seated_box(platform: Platform) -> (u32, u32) {
          Platform::Gg => (SEATED_W, GG_SEATED_H),
          Platform::Sms => (SEATED_W, SMS_SEATED_H),
          Platform::Md => (SEATED_W, MD_SEATED_H),
 +        Platform::Tg16 => (SEATED_W, SMS_SEATED_H),
          Platform::Snes => (SEATED_W, SNES_SEATED_H),
          #[cfg(feature = "nds")]
-         Platform::Nds => ((SEATED_H * bitmaps::DS_CART_W + bitmaps::DS_CART_H / 2) / bitmaps::DS_CART_H, SEATED_H),
-@@ -255,6 +257,7 @@ pub fn cart_box(platform: Platform) -> (u32, u32) {
+         Platform::Nds => (
+@@ -260,6 +262,7 @@ pub fn cart_box(platform: Platform) -> (u32, u32) {
          Platform::Gg => return retro_box(RetroShell::Sega(SegaShell::Gg)),
          Platform::Sms => return retro_box(RetroShell::Sega(SegaShell::Sms)),
          Platform::Md => return retro_box(RetroShell::Sega(SegaShell::MegaDrive)),
@@ -824,7 +822,7 @@ index 6532268..3bacdab 100644
          #[cfg(feature = "nds")]
          Platform::Nds => Shape::Ds,
 diff --git a/crates/slot-ui/src/quick_menu.rs b/crates/slot-ui/src/quick_menu.rs
-index c276858..3272128 100644
+index 0aba69a..2fd1364 100644
 --- a/crates/slot-ui/src/quick_menu.rs
 +++ b/crates/slot-ui/src/quick_menu.rs
 @@ -165,6 +165,9 @@ pub enum QuickRow {
@@ -837,7 +835,7 @@ index c276858..3272128 100644
      GbaOverlay,
      GbOverlay,
      GbcOverlay,
-@@ -172,7 +175,7 @@ pub enum QuickRow {
+@@ -174,7 +177,7 @@ pub enum QuickRow {
  }
  
  impl QuickRow {
@@ -846,7 +844,7 @@ index c276858..3272128 100644
          QuickRow::FastForward,
          QuickRow::FastForwardSound,
          QuickRow::Screen,
-@@ -329,6 +332,9 @@ impl QuickRow {
+@@ -331,6 +334,9 @@ impl QuickRow {
          QuickRow::Ps1PalSpeed,
          QuickRow::SmsRegion,
          QuickRow::Cpu,
@@ -856,7 +854,7 @@ index c276858..3272128 100644
          QuickRow::GbaOverlay,
          QuickRow::GbOverlay,
          QuickRow::GbcOverlay,
-@@ -452,7 +458,7 @@ impl QuickRow {
+@@ -459,7 +465,7 @@ impl QuickRow {
          QuickRow::ScPictureNext,
      ];
  
@@ -865,7 +863,7 @@ index c276858..3272128 100644
          QuickRow::ScreenGeneral,
          QuickRow::ScreenGba,
          QuickRow::ScreenGbc,
-@@ -463,6 +469,7 @@ impl QuickRow {
+@@ -470,6 +476,7 @@ impl QuickRow {
          QuickRow::ScreenSms,
          QuickRow::ScreenMd,
          QuickRow::ScreenPs1,
@@ -873,7 +871,7 @@ index c276858..3272128 100644
      ];
  
      pub const SCREEN_GENERAL: [QuickRow; 4] = [
-@@ -561,7 +568,8 @@ impl QuickRow {
+@@ -567,7 +574,8 @@ impl QuickRow {
              | QuickRow::ScreenGg
              | QuickRow::ScreenSms
              | QuickRow::ScreenMd
@@ -883,7 +881,7 @@ index c276858..3272128 100644
              QuickRow::Brightness
              | QuickRow::BlueLight
              | QuickRow::Saturation
-@@ -670,6 +678,7 @@ impl QuickRow {
+@@ -675,6 +683,7 @@ impl QuickRow {
              QuickRow::Ps1Shader | QuickRow::Ps1Picture | QuickRow::Ps1PalSpeed => {
                  &QuickRow::SCREEN_PS1
              }
@@ -891,7 +889,7 @@ index c276858..3272128 100644
              _ => &QuickRow::MAIN,
          }
      }
-@@ -709,6 +718,7 @@ impl QuickRow {
+@@ -715,6 +724,7 @@ impl QuickRow {
              QuickRow::Ps1Shader | QuickRow::Ps1Picture | QuickRow::Ps1PalSpeed => {
                  Some(QuickRow::ScreenPs1)
              }
@@ -899,7 +897,7 @@ index c276858..3272128 100644
              QuickRow::CollPrev => Some(QuickRow::ControlsCollections),
              QuickRow::ControlsCollections => Some(QuickRow::Controls),
              _ => None,
-@@ -762,6 +772,7 @@ impl QuickRow {
+@@ -769,6 +779,7 @@ impl QuickRow {
              QuickRow::ScreenSms => Some(QuickRow::SCREEN_SMS[0]),
              QuickRow::ScreenMd => Some(QuickRow::SCREEN_MD[0]),
              QuickRow::ScreenPs1 => Some(QuickRow::SCREEN_PS1[0]),
@@ -907,7 +905,7 @@ index c276858..3272128 100644
              _ => None,
          }
      }
-@@ -914,16 +925,19 @@ impl QuickRow {
+@@ -923,16 +934,19 @@ impl QuickRow {
              QuickRow::SmsShader => "Shader",
              QuickRow::MdShader => "Shader",
              QuickRow::Ps1Shader => "Shader",
@@ -928,7 +926,7 @@ index c276858..3272128 100644
              QuickRow::NesPalSpeed
              | QuickRow::SnesPalSpeed
              | QuickRow::SmsPalSpeed
-@@ -988,6 +1002,7 @@ impl QuickRow {
+@@ -999,6 +1013,7 @@ impl QuickRow {
                  | QuickRow::ScreenSms
                  | QuickRow::ScreenMd
                  | QuickRow::ScreenPs1
@@ -984,23 +982,23 @@ index aa77b00..495ae7b 100644
  }
  
 diff --git a/crates/slot-ui/tests/chrome.rs b/crates/slot-ui/tests/chrome.rs
-index 3050e89..87898bb 100644
+index 11115b2..43fe6e7 100644
 --- a/crates/slot-ui/tests/chrome.rs
 +++ b/crates/slot-ui/tests/chrome.rs
-@@ -42,7 +42,7 @@ fn both() -> [(&'static str, Cart); 2] {
- fn label_band(c: &Cart) -> (f32, f32) {
-     let (y, h) = match c.platform {
+@@ -46,7 +46,7 @@ fn label_band(c: &Cart) -> (f32, f32) {
          Platform::Gba | Platform::Gbav => (LABEL_Y as f32, LABEL_H as f32),
+         #[cfg(feature = "nds")]
+         Platform::Nds => (slot_ui::DS_LABEL_Y as f32, slot_ui::DS_LABEL_H as f32),
 -        Platform::Gb | Platform::Gbc | Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms | Platform::Md | Platform::Ps1 => (GB_LABEL_Y as f32, GB_LABEL_H as f32),
 +        Platform::Gb | Platform::Gbc | Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms | Platform::Md | Platform::Ps1 | Platform::Tg16 => (GB_LABEL_Y as f32, GB_LABEL_H as f32),
      };
      let k = seated_box(c.platform).1 as f32 / cart_box(c.platform).1 as f32;
      (y * k, h * k)
 diff --git a/crates/slot-ui/tests/quick_menu.rs b/crates/slot-ui/tests/quick_menu.rs
-index e260eff..dcca0b9 100644
+index cdc9a3b..b669c99 100644
 --- a/crates/slot-ui/tests/quick_menu.rs
 +++ b/crates/slot-ui/tests/quick_menu.rs
-@@ -115,7 +115,7 @@ fn the_rows_run_in_the_order_the_user_chose() {
+@@ -124,7 +124,7 @@ fn the_rows_run_in_the_order_the_user_chose() {
      );
      assert_eq!(
          QuickRow::SCREEN.map(QuickRow::label),
@@ -1009,20 +1007,20 @@ index e260eff..dcca0b9 100644
      );
      assert_eq!(
          QuickRow::SCREEN_GENERAL.map(QuickRow::label),
-@@ -214,7 +214,7 @@ fn the_rows_run_in_the_order_the_user_chose() {
+@@ -223,7 +223,7 @@ fn the_rows_run_in_the_order_the_user_chose() {
              QuickRow::RommPair,
              QuickRow::RommDisconnect,
              QuickRow::ScreenNes,
--            QuickRow::ScreenSnes, QuickRow::ScreenGg, QuickRow::ScreenSms, QuickRow::ScreenMd, QuickRow::ScreenPs1
-+            QuickRow::ScreenSnes, QuickRow::ScreenGg, QuickRow::ScreenSms, QuickRow::ScreenMd, QuickRow::ScreenPs1, QuickRow::ScreenTg16
+-            QuickRow::ScreenSnes, QuickRow::ScreenGg, QuickRow::ScreenSms, QuickRow::ScreenMd, QuickRow::ScreenPs1,
++            QuickRow::ScreenSnes, QuickRow::ScreenGg, QuickRow::ScreenSms, QuickRow::ScreenMd, QuickRow::ScreenPs1, QuickRow::ScreenTg16,
+             QuickRow::System
          ]
      );
-     for page in [
 diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
-index 699e8b8..864ab14 100644
+index 0a1143f..e239dee 100644
 --- a/crates/slot/src/app.rs
 +++ b/crates/slot/src/app.rs
-@@ -2797,6 +2797,7 @@ impl App {
+@@ -2943,6 +2943,7 @@ impl App {
              (QuickRow::Shader, Platform::Sms) => QuickRow::SmsShader,
              (QuickRow::Shader, Platform::Md) => QuickRow::MdShader,
              (QuickRow::Shader, Platform::Ps1) => QuickRow::Ps1Shader,
@@ -1030,7 +1028,7 @@ index 699e8b8..864ab14 100644
              (QuickRow::ColourCorrection, Platform::Gba) => QuickRow::GbaColourCorrection,
              (QuickRow::ColourCorrection, Platform::Gb) => QuickRow::GbColourCorrection,
              (QuickRow::ColourCorrection, Platform::Gbc) => QuickRow::GbcColourCorrection,
-@@ -2808,7 +2809,8 @@ impl App {
+@@ -2954,7 +2955,8 @@ impl App {
                  | Platform::Gg
                  | Platform::Sms
                  | Platform::Md
@@ -1040,7 +1038,7 @@ index 699e8b8..864ab14 100644
              ) => QuickRow::GbaBezel,
              (QuickRow::Bezel, Platform::Gb) => QuickRow::GbBezel,
              (QuickRow::Bezel, Platform::Gbc) => QuickRow::GbcBezel,
-@@ -2881,12 +2883,14 @@ impl App {
+@@ -3027,12 +3029,14 @@ impl App {
              QuickRow::SmsShader => Some(shader_value(self.sega_shaders.sms)),
              QuickRow::MdShader => Some(shader_value(self.sega_shaders.md)),
              QuickRow::Ps1Shader => Some(shader_value(self.sega_shaders.ps1)),
@@ -1056,7 +1054,7 @@ index 699e8b8..864ab14 100644
              QuickRow::NesPalSpeed
              | QuickRow::SnesPalSpeed
              | QuickRow::SmsPalSpeed
-@@ -2984,6 +2988,7 @@ impl App {
+@@ -3131,6 +3135,7 @@ impl App {
              | QuickRow::ScreenSms
              | QuickRow::ScreenMd
              | QuickRow::ScreenPs1
@@ -1064,17 +1062,17 @@ index 699e8b8..864ab14 100644
              | QuickRow::GbBezel
              | QuickRow::GbcBezel
              | QuickRow::GbaOverlay
-@@ -3256,7 +3261,8 @@ impl App {
-         }
-         match platform {
-             Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms | Platform::Md
--            | Platform::Ps1 => {
+@@ -3448,7 +3453,8 @@ impl App {
+             | Platform::Gg
+             | Platform::Sms
+             | Platform::Md
+-            | Platform::Ps1 => Vec::new(),
 +            | Platform::Ps1
-+            | Platform::Tg16 => {
-                 Vec::new()
-             }
++            | Platform::Tg16 => Vec::new(),
              _ if platform.hardware() == Platform::Gba && !self.framed_panel() => Vec::new(),
-@@ -3293,7 +3299,8 @@ impl App {
+             _ => self
+                 .root()
+@@ -3484,7 +3490,8 @@ impl App {
              | Platform::Gg
              | Platform::Sms
              | Platform::Md
@@ -1084,7 +1082,7 @@ index 699e8b8..864ab14 100644
              #[cfg(feature = "nds")]
              Platform::Nds => &mut self.state.bezel_gba,
              Platform::Gb => &mut self.state.bezel_gb,
-@@ -3309,7 +3316,8 @@ impl App {
+@@ -3501,7 +3508,8 @@ impl App {
              | Platform::Gg
              | Platform::Sms
              | Platform::Md
@@ -1094,7 +1092,7 @@ index 699e8b8..864ab14 100644
              #[cfg(feature = "nds")]
              Platform::Nds => &self.state.bezel_gba,
              Platform::Gb => &self.state.bezel_gb,
-@@ -4875,6 +4883,7 @@ impl App {
+@@ -5177,6 +5185,7 @@ impl App {
              Platform::Sms => self.sega_shaders.sms,
              Platform::Md => self.sega_shaders.md,
              Platform::Ps1 => self.sega_shaders.ps1,
@@ -1102,7 +1100,7 @@ index 699e8b8..864ab14 100644
          }
      }
  
-@@ -4915,7 +4924,8 @@ impl App {
+@@ -5217,7 +5226,8 @@ impl App {
              | Platform::Gg
              | Platform::Sms
              | Platform::Md
@@ -1112,7 +1110,7 @@ index 699e8b8..864ab14 100644
          }
      }
  
-@@ -5644,7 +5654,8 @@ impl App {
+@@ -6795,7 +6805,8 @@ impl App {
              | QuickRow::ScreenGg
              | QuickRow::ScreenSms
              | QuickRow::ScreenMd
@@ -1122,7 +1120,7 @@ index 699e8b8..864ab14 100644
                  if let Some(row) = row.child() {
                      let row = row.shown(&self.hidden_rows())[0];
                      self.phase = Phase::QuickMenu { row };
-@@ -5771,7 +5782,9 @@ impl App {
+@@ -6922,7 +6933,9 @@ impl App {
              | QuickRow::MdPalSpeed
              | QuickRow::Ps1PalSpeed
              | QuickRow::SmsRegion
@@ -1133,9 +1131,9 @@ index 699e8b8..864ab14 100644
          }
      }
  
-@@ -6026,9 +6039,11 @@ impl App {
-             }
+@@ -7173,9 +7186,11 @@ impl App {
              QuickRow::Theme => s.appearance = s.appearance.toggle(),
+             QuickRow::BatteryDisplay => s.battery_display = s.battery_display.step(right),
              QuickRow::NesShader | QuickRow::SnesShader => crate::retro_quick::step(s, row, right),
 -            QuickRow::GgShader | QuickRow::SmsShader | QuickRow::MdShader | QuickRow::Ps1Shader => {
 -                return
@@ -1148,7 +1146,7 @@ index 699e8b8..864ab14 100644
              QuickRow::NesPicture
              | QuickRow::SnesPicture
              | QuickRow::GgPicture
-@@ -6041,7 +6056,8 @@ impl App {
+@@ -7188,7 +7203,8 @@ impl App {
              | QuickRow::MdPalSpeed
              | QuickRow::Ps1PalSpeed
              | QuickRow::SmsRegion
@@ -1158,7 +1156,7 @@ index 699e8b8..864ab14 100644
              QuickRow::WallpaperTint => s.wallpaper_tint = s.wallpaper_tint.step(right),
              QuickRow::ScreenGeneral
              | QuickRow::Brightness
-@@ -6086,6 +6102,7 @@ impl App {
+@@ -7233,6 +7249,7 @@ impl App {
              | QuickRow::ScreenSms
              | QuickRow::ScreenMd
              | QuickRow::ScreenPs1
@@ -1166,7 +1164,7 @@ index 699e8b8..864ab14 100644
              | QuickRow::GbBezel
              | QuickRow::GbcBezel
              | QuickRow::GbaOverlay
-@@ -6191,6 +6208,7 @@ impl App {
+@@ -7340,6 +7357,7 @@ impl App {
              Platform::Sms => (&mut self.sega_shaders.sms, &Shader::RETRO[..]),
              Platform::Md => (&mut self.sega_shaders.md, &Shader::RETRO[..]),
              Platform::Ps1 => (&mut self.sega_shaders.ps1, &Shader::RETRO[..]),
@@ -1174,7 +1172,7 @@ index 699e8b8..864ab14 100644
          };
          *shader = shader.step(choices, right);
          let said = match *shader {
-@@ -6253,7 +6271,8 @@ impl App {
+@@ -7402,7 +7420,8 @@ impl App {
                  | Platform::Gg
                  | Platform::Sms
                  | Platform::Md
@@ -1184,7 +1182,7 @@ index 699e8b8..864ab14 100644
              };
              self.change_setting(row, true);
              let said = match self.colour_correction() {
-@@ -6785,7 +6804,8 @@ impl App {
+@@ -7956,7 +7975,8 @@ impl App {
              | Platform::Gg
              | Platform::Sms
              | Platform::Md
@@ -1194,7 +1192,7 @@ index 699e8b8..864ab14 100644
          };
          let k = (self.blank_s / BLANK_WARM_S).min(1.0);
          let level = BLANK_DIM + (1.0 - BLANK_DIM) * (1.0 - (1.0 - k) * (1.0 - k));
-@@ -14503,7 +14523,8 @@ fn bezel_slot(platform: Platform) -> usize {
+@@ -16643,7 +16663,8 @@ fn bezel_slot(platform: Platform) -> usize {
          | Platform::Gg
          | Platform::Sms
          | Platform::Md
@@ -1205,10 +1203,10 @@ index 699e8b8..864ab14 100644
          Platform::Nds => 0,
          Platform::Gb => 1,
 diff --git a/crates/slot/src/core.rs b/crates/slot/src/core.rs
-index 6375d18..860618b 100644
+index 527e6ea..a196d8a 100644
 --- a/crates/slot/src/core.rs
 +++ b/crates/slot/src/core.rs
-@@ -255,7 +255,8 @@ pub fn colour_option(
+@@ -240,7 +240,8 @@ pub fn colour_option(
          | Core::Nestopia
          | Core::Snes9x2005Plus
          | Core::GenesisPlusGx
@@ -1373,10 +1371,10 @@ index 1f5f107..053a8ad 100644
          .iter()
          .zip(systems)
 diff --git a/crates/slot/src/root.rs b/crates/slot/src/root.rs
-index 4290c6b..06ec35e 100644
+index fcbf336..4ab6426 100644
 --- a/crates/slot/src/root.rs
 +++ b/crates/slot/src/root.rs
-@@ -27,6 +27,7 @@ pub const DIRS: &[&str] = &[
+@@ -29,6 +29,7 @@ pub const DIRS: &[&str] = &[
      "Games/SMS",
      "Games/MD",
      "Games/PS1",
@@ -1384,7 +1382,7 @@ index 4290c6b..06ec35e 100644
      "Labels",
      "Labels/GBA",
      "Labels/GBAV",
-@@ -41,6 +42,7 @@ pub const DIRS: &[&str] = &[
+@@ -43,6 +44,7 @@ pub const DIRS: &[&str] = &[
      "Labels/SMS",
      "Labels/MD",
      "Labels/PS1",
@@ -1392,7 +1390,7 @@ index 4290c6b..06ec35e 100644
      "Overlays",
      "Overlays/GBA",
      "Overlays/GB",
-@@ -58,6 +60,7 @@ pub const DIRS: &[&str] = &[
+@@ -60,6 +62,7 @@ pub const DIRS: &[&str] = &[
      "Saves/SMS",
      "Saves/MD",
      "Saves/PS1",
@@ -1400,7 +1398,7 @@ index 4290c6b..06ec35e 100644
      #[cfg(feature = "nds")]
      "Saves/NDS",
      "States",
-@@ -71,6 +74,7 @@ pub const DIRS: &[&str] = &[
+@@ -73,6 +76,7 @@ pub const DIRS: &[&str] = &[
      "States/SMS",
      "States/MD",
      "States/PS1",
@@ -1434,19 +1432,6 @@ index 893cad2..d0a6e36 100644
              Platform::Sms | Platform::Md => &[Stretch, Actual, FourThree],
              Platform::Gba | Platform::Gb | Platform::Gbc | Platform::Gg | Platform::Ps1 => {
                  &[Stretch, Actual]
-diff --git a/crates/slot/tests/gpsp.rs b/crates/slot/tests/gpsp.rs
-index bdff9dc..84e2333 100644
---- a/crates/slot/tests/gpsp.rs
-+++ b/crates/slot/tests/gpsp.rs
-@@ -221,7 +221,7 @@ fn both_cores_are_told_about_colour_correction_in_their_own_words() {
-             );
-         }
-         let theirs = match which {
--            Core::Mgba | Core::Fceumm | Core::Nestopia | Core::Snes9x | Core::Snes9x2005Plus | Core::GenesisPlusGx | Core::PcsxRearmed => "gpsp_color_correction",
-+            Core::Mgba | Core::Fceumm | Core::Nestopia | Core::Snes9x | Core::Snes9x2005Plus | Core::GenesisPlusGx | Core::PcsxRearmed | Core::MednafenPceFast => "gpsp_color_correction",
-             Core::Gpsp => "mgba_color_correction",
-             Core::Gambatte => "gambatte_gbc_color_correction",
-         };
 diff --git a/crates/slot/tests/md_emu.rs b/crates/slot/tests/md_emu.rs
 index 960e490..7df6105 100644
 --- a/crates/slot/tests/md_emu.rs

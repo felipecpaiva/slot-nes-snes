@@ -67,7 +67,7 @@ index 01ff820..3765c01 100644
      pub fn without_turbo(self) -> ButtonMask {
          ButtonMask(self.0 & !(Self::X | Self::Y))
 diff --git a/crates/slot-retro/src/lib.rs b/crates/slot-retro/src/lib.rs
-index 2503084..1d060e3 100644
+index 9492d77..a34e0ae 100644
 --- a/crates/slot-retro/src/lib.rs
 +++ b/crates/slot-retro/src/lib.rs
 @@ -17,7 +17,7 @@ pub mod rtc;
@@ -76,14 +76,14 @@ index 2503084..1d060e3 100644
  
 -pub use analog::{publish_sticks, published_sticks, DUALSHOCK};
 +pub use analog::{publish_sticks, published_sticks, DUALSHOCK, PLAIN_PAD};
- pub use core::{AvInfo, ButtonMask, CoreError, DiscEvent, RetroCore, GBA_H, GBA_W};
  pub use core::{mask_for, AvInfo, ButtonMask, CoreError, RetroCore, GBA_H, GBA_W};
+ pub use core::{AvInfo, ButtonMask, CoreError, DiscEvent, RetroCore, GBA_H, GBA_W};
  pub use dsperate::{ds_buttons, DsperateCore, DS_H, DS_W};
 diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
-index 3949942..591d184 100644
+index a47d8f7..e933826 100644
 --- a/crates/slot/src/app.rs
 +++ b/crates/slot/src/app.rs
-@@ -861,6 +861,7 @@ pub struct App {
+@@ -956,6 +956,7 @@ pub struct App {
      s32x_speed: crate::s32x_speed::S32xSpeed,
      atari: crate::atari_switches::AtariSwitches,
      vb_screen: crate::vb_screen::VbScreen,
@@ -91,7 +91,7 @@ index 3949942..591d184 100644
      rested: Option<(usize, usize)>,
      fast_trail: bool,
  }
-@@ -1267,6 +1268,7 @@ impl App {
+@@ -1398,6 +1399,7 @@ impl App {
              s32x_speed: crate::s32x_speed::S32xSpeed::default(),
              atari: crate::atari_switches::AtariSwitches::default(),
              vb_screen: crate::vb_screen::VbScreen::default(),
@@ -99,7 +99,7 @@ index 3949942..591d184 100644
              rested: None,
              fast_trail: false,
          }
-@@ -5016,6 +5018,17 @@ impl App {
+@@ -5318,6 +5320,17 @@ impl App {
          self.seated_cart().map_or(self.platform, |c| c.platform)
      }
  
@@ -194,22 +194,22 @@ index 558c07d..82d85db 100644
              .filter(|(b, _)| self.holds(*b) && !bound_to_game(&controls, *b))
              .fold(0, |bits, (_, bit)| bits | bit);
 diff --git a/crates/slot/src/lib.rs b/crates/slot/src/lib.rs
-index 1c16721..4ebf5ad 100644
+index 8a76931..25f9a17 100644
 --- a/crates/slot/src/lib.rs
 +++ b/crates/slot/src/lib.rs
-@@ -91,6 +91,7 @@ pub mod thumb;
+@@ -95,6 +95,7 @@ pub mod thumb;
+ pub mod thumb_sized;
  pub mod unwrap_scene;
  pub mod update;
- pub mod thumb_sized;
 +pub mod vb_input;
  pub mod vb_screen;
  pub mod video_mode;
  pub mod wallpaper;
 diff --git a/crates/slot/src/session.rs b/crates/slot/src/session.rs
-index cc0284b..12f97d4 100644
+index 0e600f0..39bc508 100644
 --- a/crates/slot/src/session.rs
 +++ b/crates/slot/src/session.rs
-@@ -273,9 +273,11 @@ impl Session {
+@@ -293,9 +293,11 @@ impl Session {
              self.pad.apply(Action::GbaUp(btn));
          }
          if let Some(emu) = &self.emu {
@@ -224,7 +224,7 @@ index cc0284b..12f97d4 100644
              if trace() && mask.0 != self.sent {
                  eprintln!("slot: pad {:#06x}", mask.0);
              }
-@@ -305,7 +307,7 @@ impl Session {
+@@ -325,7 +327,7 @@ impl Session {
              Action::FfStart if !menu_open => self.fast = true,
              Action::FfStop => self.fast = false,
              Action::DiscNext if !menu_open => self.emu.iter().for_each(EmuHandle::next_disc),
@@ -233,7 +233,7 @@ index cc0284b..12f97d4 100644
                  for b in [slot_input::Btn::L2, slot_input::Btn::R2] {
                      self.pad.apply(Action::GbaUp(b));
                  }
-@@ -710,9 +712,10 @@ impl Session {
+@@ -728,9 +730,10 @@ impl Session {
          emu.set_native_pal(self.app.native_pal(loaded.platform));
          emu.set_measures_rate(!self.app.core().reports_its_frame_rate());
          emu.set_pass_through(loaded.platform.passes_xy_through());
@@ -244,7 +244,7 @@ index cc0284b..12f97d4 100644
 +            .set_triggers_to_game(!loaded.platform.owns_triggers() || vb_buttons);
          self.app.set_snapshot(Box::new(emu.snapshot()));
          self.emu = Some(emu);
-         self.sunlight_sent = None;
+         self.launches += 1;
 diff --git a/crates/slot/src/vb_input.rs b/crates/slot/src/vb_input.rs
 new file mode 100644
 index 0000000..bac0ada

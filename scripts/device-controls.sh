@@ -353,12 +353,13 @@ rm -rf $(shq "$SD/States/$1/$2/$3")
 true"
 }
 
-# BAK LIVE: LIVE with the keys set_config writes (cart, cart_platform, eject_save) put back as in BAK,
-# or dropped where BAK has none.
+# BAK LIVE: LIVE with the keys set_config writes (cart, cart_platform) put back as in BAK, or dropped where
+# BAK has none. Since slot 1.15.3 an eject always saves a state; the per game states put back around each
+# run keep it from touching the card's own.
 own_keys() {
 	awk -F= '
-	NR == FNR { if ($1 == "cart" || $1 == "cart_platform" || $1 == "eject_save") b[$1] = $0; next }
-	$1 == "cart" || $1 == "cart_platform" || $1 == "eject_save" { if ($1 in b) print b[$1]; next }
+	NR == FNR { if ($1 == "cart" || $1 == "cart_platform") b[$1] = $0; next }
+	$1 == "cart" || $1 == "cart_platform" { if ($1 in b) print b[$1]; next }
 	{ print }' "$1" "$2"
 }
 
@@ -513,9 +514,8 @@ set_config() { # stem platform core
 	CART="$1" CP="$2" awk '
 	/^cart=/ { print "cart=" ENVIRON["CART"]; a = 1; next }
 	/^cart_platform=/ { print "cart_platform=" ENVIRON["CP"]; b = 1; next }
-	/^eject_save=/ { print "eject_save=0"; e = 1; next }
 	{ print }
-	END { if (!a) print "cart=" ENVIRON["CART"]; if (!b) print "cart_platform=" ENVIRON["CP"]; if (!e) print "eject_save=0" }' "$tmp/slot.state.cur" >"$tmp/slot.state.new"
+	END { if (!a) print "cart=" ENVIRON["CART"]; if (!b) print "cart_platform=" ENVIRON["CP"] }' "$tmp/slot.state.cur" >"$tmp/slot.state.new"
 	$ADB push "$tmp/slot.state.new" "$cfg/slot.state" </dev/null >/dev/null || die "cannot write slot.state"
 	S="$1" C="$3" awk '
 	{ i = index($0, "="); k = substr($0, 1, i - 1); gsub(/^[ \t]+|[ \t]+$/, "", k); if (i > 0 && k == ENVIRON["S"]) next; print }

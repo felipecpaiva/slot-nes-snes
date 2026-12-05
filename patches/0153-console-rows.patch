@@ -9,7 +9,7 @@ Subject: [PATCH] console-rows
  crates/slot-store/src/console_controls.rs | 129 ++++++++
  crates/slot-store/src/lib.rs              |   4 +
  crates/slot-ui/src/console_rows.rs        |  20 ++
- crates/slot-ui/src/lib.rs                 |   3 +-
+ crates/slot-ui/src/lib.rs                 |   9 +-
  crates/slot-ui/src/quick_menu.rs          |  20 +-
  crates/slot-ui/tests/quick_menu.rs        |   2 +-
  crates/slot/src/app.rs                    |  37 ++-
@@ -24,7 +24,7 @@ Subject: [PATCH] console-rows
  crates/slot/src/session.rs                |  10 +-
  crates/slot/tests/ps1_input.rs            |   8 +-
  crates/slot/tests/snes_raw_buttons.rs     |  13 +-
- 19 files changed, 820 insertions(+), 73 deletions(-)
+ 19 files changed, 823 insertions(+), 76 deletions(-)
  create mode 100644 crates/slot-store/src/console_controls.rs
  create mode 100644 crates/slot-ui/src/console_rows.rs
  create mode 100644 crates/slot/src/app/console_controls.rs
@@ -250,7 +250,7 @@ index 0000000..9e93505
 +        .try_for_each(|g| write_console_binding(root, platform, g, factory.game(g)))
 +}
 diff --git a/crates/slot-store/src/lib.rs b/crates/slot-store/src/lib.rs
-index 2fffc6f..6eb65f7 100644
+index 8e96c7a..4782101 100644
 --- a/crates/slot-store/src/lib.rs
 +++ b/crates/slot-store/src/lib.rs
 @@ -12,6 +12,7 @@ mod bios_dump;
@@ -261,9 +261,9 @@ index 2fffc6f..6eb65f7 100644
  mod core;
  mod core_policy;
  pub mod fds;
-@@ -59,6 +60,9 @@ pub use collections::{
+@@ -60,6 +61,9 @@ pub use collections::{
+     COLLECTIONS_DIR, ORDER_FILE,
  };
- pub use cart_shell::{Outline, ShellChoice, ShellFinish, CART_SHELL_FILE, LABELS_SHELL_FILE};
  pub use config::{move_config, CONFIG_DIR};
 +pub use console_controls::{
 +    console_factory, read_console_controls, reset_console_controls, write_console_binding,
@@ -298,28 +298,34 @@ index 0000000..e22fcf9
 +    ];
 +}
 diff --git a/crates/slot-ui/src/lib.rs b/crates/slot-ui/src/lib.rs
-index 0f0b02a..19ccbd6 100644
+index f53ba3a..cb3b8b2 100644
 --- a/crates/slot-ui/src/lib.rs
 +++ b/crates/slot-ui/src/lib.rs
-@@ -16,6 +16,7 @@ mod cart;
+@@ -17,6 +17,7 @@ mod box_screen;
+ mod cart;
  mod checkbox;
- mod edit_text;
  mod clock;
 +mod console_rows;
  mod disc_insert;
  mod disc_toast;
  mod draw;
-@@ -159,7 +160,7 @@ pub use quick_menu::{
-     fetch_choice_legends, fetch_legends, fetch_skip_legend, print_stop_legend, prompt_legends,
-     studio_legend,
-     StudioGlyph, quick_description_face, quick_label_face, quick_legend_faces,
--    quick_pointer_face, quick_row_top, quick_row_top_at, quick_scroll, quick_value_face,
-+    quick_pointer_face, quick_row_top, quick_row_top_at, quick_scroll, quick_text_label_face, quick_value_face,
-     quick_warning_value_face, quick_window, repair_legends, update_legends, visible_rows, QuickMenu,
-     QuickMenuFaces, QuickRow, QuickScroll, QuickValue, QUICK_EDGE, QUICK_LABEL_X, QUICK_PITCH,
-     QUICK_VISIBLE,
+@@ -164,10 +165,10 @@ pub use quick_menu::{
+     fetch_choice_legends, fetch_legends, fetch_skip_legend, link_button_legends,
+     picking_legend_faces, print_stop_legend, prompt_legends, quick_description_face,
+     quick_label_face, quick_legend_faces, quick_placeholder_face, quick_pointer_face,
+-    quick_row_top, quick_row_top_at, quick_scroll, quick_value_face, quick_warning_value_face,
+-    quick_window, repair_legends, small_prompt_legends, studio_legend, update_legends,
+-    visible_rows, MenuGround, QuickMenu, QuickMenuFaces, QuickRow, QuickScroll, QuickValue,
+-    StudioGlyph, QUICK_EDGE, QUICK_LABEL_X, QUICK_PITCH, QUICK_VISIBLE,
++    quick_row_top, quick_row_top_at, quick_scroll, quick_text_label_face, quick_value_face,
++    quick_warning_value_face, quick_window, repair_legends, small_prompt_legends, studio_legend,
++    update_legends, visible_rows, MenuGround, QuickMenu, QuickMenuFaces, QuickRow, QuickScroll,
++    QuickValue, StudioGlyph, QUICK_EDGE, QUICK_LABEL_X, QUICK_PITCH, QUICK_VISIBLE,
+ };
+ pub use rebuild::{headline_face, rebuild_count_face, rebuild_title_face, RebuildScreen};
+ pub use receipt::{receipt_blank, receipt_face, ReceiptText};
 diff --git a/crates/slot-ui/src/quick_menu.rs b/crates/slot-ui/src/quick_menu.rs
-index 8305580..8a49485 100644
+index fd4cb86..234f987 100644
 --- a/crates/slot-ui/src/quick_menu.rs
 +++ b/crates/slot-ui/src/quick_menu.rs
 @@ -239,6 +239,8 @@ pub enum QuickRow {
@@ -331,7 +337,7 @@ index 8305580..8a49485 100644
      GbaOverlay,
      GbOverlay,
      GbcOverlay,
-@@ -246,7 +248,7 @@ pub enum QuickRow {
+@@ -248,7 +250,7 @@ pub enum QuickRow {
  }
  
  impl QuickRow {
@@ -340,7 +346,7 @@ index 8305580..8a49485 100644
          QuickRow::FastForward,
          QuickRow::FastForwardSound,
          QuickRow::Screen,
-@@ -477,6 +479,8 @@ impl QuickRow {
+@@ -479,6 +481,8 @@ impl QuickRow {
          QuickRow::ScreenNeocd,
          QuickRow::NeocdPicture,
          QuickRow::NeocdBios,
@@ -349,16 +355,16 @@ index 8305580..8a49485 100644
          QuickRow::GbaOverlay,
          QuickRow::GbOverlay,
          QuickRow::GbcOverlay,
-@@ -826,7 +830,7 @@ impl QuickRow {
+@@ -832,7 +836,7 @@ impl QuickRow {
              QuickRow::PlayScreen | QuickRow::PlayGameplay | QuickRow::PlayControls => {
                  &QuickRow::SETTINGS
              }
 -            r if r.game_button().is_some() => &QuickRow::CONTROLS,
 +            r if r.game_button().is_some() => &QuickRow::IN_GAME,
              r if r.shortcut().is_some() => &QuickRow::SHORTCUTS,
-             QuickRow::CollPrev
-             | QuickRow::CollNext => &QuickRow::COLLECTION_KEYS,
-@@ -1156,7 +1160,9 @@ impl QuickRow {
+             QuickRow::CollPrev | QuickRow::CollNext => &QuickRow::COLLECTION_KEYS,
+             r if r.carousel_action().is_some() => &QuickRow::SHELF_KEYS,
+@@ -1165,7 +1169,9 @@ impl QuickRow {
              | QuickRow::GameL
              | QuickRow::GameR
              | QuickRow::GameTurboA
@@ -369,7 +375,7 @@ index 8305580..8a49485 100644
              QuickRow::ScSave
              | QuickRow::ScLoad
              | QuickRow::ScScreenshot
-@@ -1384,6 +1390,8 @@ impl QuickRow {
+@@ -1395,6 +1401,8 @@ impl QuickRow {
              QuickRow::GameR => GameButton::R,
              QuickRow::GameTurboA => GameButton::TurboA,
              QuickRow::GameTurboB => GameButton::TurboB,
@@ -378,7 +384,7 @@ index 8305580..8a49485 100644
              _ => return None,
          })
      }
-@@ -1850,6 +1858,10 @@ pub fn quick_label_face(row: QuickRow, lit: bool) -> UndoFace {
+@@ -1861,6 +1869,10 @@ pub fn quick_label_face(row: QuickRow, lit: bool) -> UndoFace {
      quick_text_face(row.label(), if lit { MENU_INK } else { DIM_INK })
  }
  
@@ -389,7 +395,7 @@ index 8305580..8a49485 100644
  fn cap_centre(label: &fontdue::Font, h: u32) -> f32 {
      match label.horizontal_line_metrics(MENU_PX) {
          Some(v) => {
-@@ -2492,7 +2504,7 @@ pub struct QuickScroll {
+@@ -2546,7 +2558,7 @@ pub struct QuickScroll {
  
  fn scrolls(page: &[QuickRow]) -> bool {
      [
@@ -399,10 +405,10 @@ index 8305580..8a49485 100644
          &QuickRow::GENERAL,
          &QuickRow::PLAY_SCREEN,
 diff --git a/crates/slot-ui/tests/quick_menu.rs b/crates/slot-ui/tests/quick_menu.rs
-index 64f0789..a1ce1ed 100644
+index 978553f..4f811f7 100644
 --- a/crates/slot-ui/tests/quick_menu.rs
 +++ b/crates/slot-ui/tests/quick_menu.rs
-@@ -552,7 +552,7 @@ fn a_scroll_bar_shows_only_on_a_page_with_rows_out_of_sight() {
+@@ -617,7 +617,7 @@ fn a_scroll_bar_shows_only_on_a_page_with_rows_out_of_sight() {
  
  #[test]
  fn the_thumb_reaches_the_bottom_only_on_the_last_row() {
@@ -410,9 +416,9 @@ index 64f0789..a1ce1ed 100644
 +    let rows = QuickRow::IN_GAME;
      let mut last_y = f32::MIN;
      for (i, row) in rows.iter().enumerate() {
-         let bar = slot_ui::quick_scroll(slot_ui::Canvas::FRAMED, *row, &[]).expect("the controls page scrolls");
+         let bar = slot_ui::quick_scroll(slot_ui::Canvas::FRAMED, *row, &[])
 diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
-index 917d22c..16dcd64 100644
+index 0dcb411..4dea467 100644
 --- a/crates/slot/src/app.rs
 +++ b/crates/slot/src/app.rs
 @@ -1,4 +1,5 @@
@@ -421,7 +427,7 @@ index 917d22c..16dcd64 100644
  mod fast_scroll;
  mod fds_bios;
  mod lynx_bios;
-@@ -643,6 +644,7 @@ pub struct App {
+@@ -712,6 +713,7 @@ pub struct App {
      capture: Option<BindCapture>,
      plugged_face: Option<TexId>,
      binding_faces: HashMap<String, [(TexId, u32, u32); 2]>,
@@ -429,7 +435,7 @@ index 917d22c..16dcd64 100644
      carousel: CarouselKeys,
      shortcuts: ShortcutKeys,
      vol_before: Vec<(u8, bool, Millis)>,
-@@ -1167,6 +1169,7 @@ impl App {
+@@ -1274,6 +1276,7 @@ impl App {
              capture: None,
              plugged_face: None,
              binding_faces: HashMap::new(),
@@ -437,7 +443,7 @@ index 917d22c..16dcd64 100644
              carousel: CarouselKeys::default(),
              shortcuts: ShortcutKeys::default(),
              vol_before: Vec::new(),
-@@ -2760,7 +2763,7 @@ impl App {
+@@ -2906,7 +2909,7 @@ impl App {
          if !matches!(offer, Some(PendingUndo::Reset { .. })) || !self.may_load_state() {
              hidden.push(QuickRow::UndoReset);
          }
@@ -446,7 +452,7 @@ index 917d22c..16dcd64 100644
      }
  
      fn refresh_albums(&mut self) {
-@@ -3163,6 +3166,8 @@ impl App {
+@@ -3311,6 +3314,8 @@ impl App {
              | QuickRow::GameR
              | QuickRow::GameTurboA
              | QuickRow::GameTurboB
@@ -455,7 +461,7 @@ index 917d22c..16dcd64 100644
              | QuickRow::ScSave
              | QuickRow::ScLoad
              | QuickRow::ScScreenshot
-@@ -3193,6 +3198,7 @@ impl App {
+@@ -3341,6 +3346,7 @@ impl App {
  
      pub fn set_quick_menu_faces(&mut self, faces: QuickMenuFaces) {
          self.quick_menu_faces = Some(faces);
@@ -463,7 +469,7 @@ index 917d22c..16dcd64 100644
      }
  
      pub fn set_quick_clock_faces(&mut self, dim: (TexId, u32, u32), lit: (TexId, u32, u32)) {
-@@ -3955,6 +3961,7 @@ impl App {
+@@ -4178,6 +4184,7 @@ impl App {
          if self.romm.protocol == crate::romm::Protocol::Http {
              hidden.push(QuickRow::RommSelfSigned);
          }
@@ -471,7 +477,7 @@ index 917d22c..16dcd64 100644
          hidden
      }
  
-@@ -4529,7 +4536,7 @@ impl App {
+@@ -4776,7 +4783,7 @@ impl App {
  
      fn bound_to_game(&self, b: Btn) -> bool {
          GameButton::of(self.platform).iter().any(|g| {
@@ -480,7 +486,7 @@ index 917d22c..16dcd64 100644
                  .game(*g)
                  .is_some_and(|x| x.modifier.is_none() && crate::input::device_btn(x.button) == b)
          })
-@@ -4609,7 +4616,9 @@ impl App {
+@@ -4856,7 +4863,9 @@ impl App {
      }
  
      pub fn clash(&self, row: QuickRow) -> Option<QuickRow> {
@@ -491,7 +497,7 @@ index 917d22c..16dcd64 100644
      }
  
      pub fn binding_table(&self) -> crate::input::Table {
-@@ -4650,7 +4659,7 @@ impl App {
+@@ -4891,7 +4900,7 @@ impl App {
  
      fn binding_of(&self, row: QuickRow) -> Option<Binding> {
          if let Some(g) = row.game_button() {
@@ -500,7 +506,7 @@ index 917d22c..16dcd64 100644
          }
          if let Some(s) = row.shortcut() {
              return self.shortcuts.get(s);
-@@ -4660,6 +4669,9 @@ impl App {
+@@ -4901,6 +4910,9 @@ impl App {
  
      fn reset_page(&mut self, row: QuickRow) {
          self.reset_prompt = None;
@@ -510,7 +516,7 @@ index 917d22c..16dcd64 100644
          let (what, written) = if row.game_button().is_some() {
              self.controls = Controls::default();
              let Some(root) = &self.root else {
-@@ -4690,7 +4702,8 @@ impl App {
+@@ -4931,7 +4943,8 @@ impl App {
  
      fn page_is_default(&self, row: QuickRow) -> bool {
          if row.game_button().is_some() {
@@ -520,7 +526,7 @@ index 917d22c..16dcd64 100644
          } else if row.shortcut().is_some() {
              self.shortcuts == ShortcutKeys::default()
          } else {
-@@ -4734,6 +4747,12 @@ impl App {
+@@ -4975,6 +4988,12 @@ impl App {
      }
  
      fn set_binding(&mut self, row: QuickRow, binding: Option<Binding>) {
@@ -533,7 +539,7 @@ index 917d22c..16dcd64 100644
          if let Some(g) = row.game_button() {
              self.controls.set_game(g, binding);
              if let Some(root) = &self.root {
-@@ -5785,7 +5804,7 @@ impl App {
+@@ -6921,7 +6940,7 @@ impl App {
      }
  
      fn in_game_menu_input(&mut self, row: QuickRow, action: Action) {
@@ -542,7 +548,7 @@ index 917d22c..16dcd64 100644
          let hidden = &hidden[..];
          if row.binds() {
              match action {
-@@ -6038,6 +6057,8 @@ impl App {
+@@ -7189,6 +7208,8 @@ impl App {
              | QuickRow::GameR
              | QuickRow::GameTurboA
              | QuickRow::GameTurboB
@@ -551,7 +557,7 @@ index 917d22c..16dcd64 100644
              | QuickRow::ScSave
              | QuickRow::ScLoad
              | QuickRow::ScScreenshot
-@@ -6609,6 +6630,8 @@ impl App {
+@@ -7757,6 +7778,8 @@ impl App {
              | QuickRow::GameR
              | QuickRow::GameTurboA
              | QuickRow::GameTurboB
@@ -560,7 +566,7 @@ index 917d22c..16dcd64 100644
              | QuickRow::ScSave
              | QuickRow::ScLoad
              | QuickRow::ScScreenshot
-@@ -8340,7 +8363,7 @@ impl App {
+@@ -9556,7 +9579,7 @@ impl App {
          if let (Some(row), Phase::Playing { .. }, true) =
              (self.in_game_menu_shown(), &self.phase, self.screen >= 1.0)
          {
@@ -1133,10 +1139,10 @@ index 0000000..3b5eb7e
 +    }
 +}
 diff --git a/crates/slot/src/emu.rs b/crates/slot/src/emu.rs
-index 7998ecf..2be8caf 100644
+index bd19950..0d8cd56 100644
 --- a/crates/slot/src/emu.rs
 +++ b/crates/slot/src/emu.rs
-@@ -129,6 +129,7 @@ struct Shared {
+@@ -130,6 +130,7 @@ struct Shared {
      disc_event: Mutex<Option<DiscEvent>>,
      fds_flip: AtomicU32,
      flash: Mutex<Option<crate::ngp_flash::Seat>>,
@@ -1144,7 +1150,7 @@ index 7998ecf..2be8caf 100644
  }
  
  #[derive(Default)]
-@@ -218,6 +219,7 @@ impl EmuHandle {
+@@ -245,6 +246,7 @@ impl EmuHandle {
              disc_event: Mutex::new(None),
              fds_flip: AtomicU32::new(0),
              flash: Mutex::new(None),
@@ -1152,7 +1158,7 @@ index 7998ecf..2be8caf 100644
          });
          let (tx, rx) = channel();
          let worker = Worker {
-@@ -425,6 +427,10 @@ impl EmuHandle {
+@@ -461,6 +463,10 @@ impl EmuHandle {
          self.shared.pass_through.store(on, Ordering::Relaxed);
      }
  
@@ -1163,7 +1169,7 @@ index 7998ecf..2be8caf 100644
      pub fn set_ws_pad(&self, code: u8) {
          self.shared.ws_pad.store(code, Ordering::Relaxed);
      }
-@@ -919,6 +925,7 @@ impl Worker {
+@@ -950,6 +956,7 @@ impl Worker {
                      if flipped {
                          self.keep_fds_side(core.as_mut());
                      }
@@ -1172,18 +1178,18 @@ index 7998ecf..2be8caf 100644
                      if last {
                          drawn = took;
 diff --git a/crates/slot/src/frontend.rs b/crates/slot/src/frontend.rs
-index 29a616a..595e41d 100644
+index df44934..ffcb69d 100644
 --- a/crates/slot/src/frontend.rs
 +++ b/crates/slot/src/frontend.rs
-@@ -1172,6 +1172,7 @@ impl Frontend {
-         sync_box_text(self.session.app_mut(), compositor, &mut self.box_text);
+@@ -1305,6 +1305,7 @@ impl Frontend {
+         sync_clock(self.session.app_mut(), compositor, &mut self.clocks);
          sync_box_art(self.session.app_mut(), compositor, &mut self.box_art);
          sync_binding_faces(self.session.app_mut(), compositor);
 +        sync_console_labels(self.session.app_mut(), compositor);
          sync_about(self.session.app_mut(), compositor, &mut self.about);
          sync_update(self.session.app_mut(), compositor, &mut self.update_text);
          sync_fetch_art(self.session.app_mut(), compositor, &mut self.fetch_sync);
-@@ -1915,6 +1916,19 @@ fn sync_binding_faces(app: &mut App, compositor: &mut Compositor) {
+@@ -2076,6 +2077,19 @@ fn sync_binding_faces(app: &mut App, compositor: &mut Compositor) {
      }
  }
  
@@ -1312,10 +1318,10 @@ index dbf55a0..c423390 100644
      }
  }
 diff --git a/crates/slot/src/lib.rs b/crates/slot/src/lib.rs
-index 4cacfcd..0dc06a5 100644
+index aa83b74..9b4bab3 100644
 --- a/crates/slot/src/lib.rs
 +++ b/crates/slot/src/lib.rs
-@@ -20,6 +20,7 @@ pub mod build_info;
+@@ -21,6 +21,7 @@ pub mod build_info;
  pub mod cable;
  pub mod card_log;
  pub mod cart_faces;
@@ -1324,10 +1330,10 @@ index 4cacfcd..0dc06a5 100644
  pub mod core_faces;
  pub mod core_options_policy;
 diff --git a/crates/slot/src/session.rs b/crates/slot/src/session.rs
-index 03c5786..38c4e32 100644
+index 668332d..99e1cff 100644
 --- a/crates/slot/src/session.rs
 +++ b/crates/slot/src/session.rs
-@@ -277,11 +277,10 @@ impl Session {
+@@ -297,11 +297,10 @@ impl Session {
              self.pad.apply(Action::GbaUp(btn));
          }
          if let Some(emu) = &self.emu {
@@ -1343,7 +1349,7 @@ index 03c5786..38c4e32 100644
              if trace() && mask.0 != self.sent {
                  eprintln!("slot: pad {:#06x}", mask.0);
              }
-@@ -729,6 +728,7 @@ impl Session {
+@@ -747,6 +746,7 @@ impl Session {
          let sgx_six = self.app.latch_sgx_pad(loaded.platform);
          emu.set_pass_through(loaded.platform.passes_xy_through() || sgx_six);
          let vb_buttons = self.app.latch_vb_pad(loaded.platform);

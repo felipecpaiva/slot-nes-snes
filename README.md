@@ -19,8 +19,8 @@ GBA, GB and GBC stay byte-identical to upstream.
 
 There are 26 system shelves beside Recents and Favorites.
 
-The pinned base is slot v1.15.2 (`3449869`, `SLOT_PIN`, ADR 0112).
-Releases are named after it: `v1.15.2-ns.1` is the first on this base (`v1.14.0-ns.3`, `v1.14.0-ns.2`, `v1.14.0-ns.1`, `v1.9.0-ns.1`, `v1.8.0-ns.1` and `main-1b20432-ns.1` came before).
+The pinned base is slot v1.16.0 (`8fbc608`, `SLOT_PIN`, ADR 0113).
+Releases are named after it: `v1.16.0-ns.1` is the first on this base (`v1.15.2-ns.1`, `v1.14.0-ns.3`, `v1.14.0-ns.2`, `v1.14.0-ns.1`, `v1.9.0-ns.1`, `v1.8.0-ns.1` and `main-1b20432-ns.1` came before).
 
 ## Systems
 
