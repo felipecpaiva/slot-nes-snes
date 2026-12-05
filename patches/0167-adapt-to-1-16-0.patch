@@ -4,9 +4,11 @@ Date: Sat, 5 Dec 2026 17:14:50 +0400
 Subject: [PATCH] adapt-to-1-16-0
 
 ---
+ crates/slot-store/src/console_controls.rs  | 13 ++++++
+ crates/slot-store/src/lib.rs               |  3 +-
  crates/slot-store/src/ps1.rs               |  1 +
  crates/slot-ui/examples/logo_label.rs      |  1 +
- crates/slot-ui/src/cart.rs                 |  7 +++-
+ crates/slot-ui/src/cart.rs                 |  7 ++-
  crates/slot-ui/src/quick_menu.rs           |  2 +-
  crates/slot-ui/tests/arcade_cart.rs        |  1 +
  crates/slot-ui/tests/atari_cart.rs         |  1 +
@@ -32,27 +34,64 @@ Subject: [PATCH] adapt-to-1-16-0
  crates/slot-ui/tests/tg16_hucard.rs        |  1 +
  crates/slot-ui/tests/vb_cart.rs            |  1 +
  crates/slot-ui/tests/wswan_cart.rs         |  1 +
- crates/slot/src/app/console_controls.rs    | 12 +-----
+ crates/slot/src/app.rs                     |  7 +++
+ crates/slot/src/app/console_controls.rs    | 12 +----
  crates/slot/src/emu.rs                     |  2 +-
- crates/slot/src/invite.rs                  | 42 ++++++++++++++++++++
+ crates/slot/src/invite.rs                  | 42 +++++++++++++++++
  crates/slot/tests/arcade_screen.rs         |  1 +
+ crates/slot/tests/console_controls.rs      | 54 ++++++++++++++++++++++
  crates/slot/tests/cpu_governor.rs          |  6 +--
- crates/slot/tests/disc_chords.rs           |  7 +---
+ crates/slot/tests/disc_chords.rs           |  7 +--
  crates/slot/tests/label_top.rs             |  1 +
  crates/slot/tests/nes_eject_save.rs        |  2 +-
  crates/slot/tests/nes_label_cache.rs       |  1 +
- crates/slot/tests/nes_quick_menu.rs        | 45 ++++------------------
- crates/slot/tests/render_quick_retro.rs    |  9 +++--
- crates/slot/tests/render_screen_scroll.rs  | 13 +++++--
- crates/slot/tests/render_sega_quick.rs     | 16 ++++++--
- crates/slot/tests/select_x_gba.rs          |  9 +++--
+ crates/slot/tests/nes_quick_menu.rs        | 45 +++---------------
+ crates/slot/tests/render_quick_retro.rs    |  9 ++--
+ crates/slot/tests/render_screen_scroll.rs  | 13 ++++--
+ crates/slot/tests/render_sega_quick.rs     | 16 +++++--
+ crates/slot/tests/select_x_gba.rs          |  9 ++--
  crates/slot/tests/shelf_restock.rs         |  1 +
- crates/slot/tests/snes_emu_input.rs        | 22 +++--------
+ crates/slot/tests/snes_emu_input.rs        | 22 +++------
  crates/slot/tests/wswan_canvas.rs          |  1 -
  crates/slot/tests/wswan_options.rs         |  1 -
  crates/slot/tests/wswan_saves.rs           |  2 +-
- 47 files changed, 135 insertions(+), 95 deletions(-)
+ 51 files changed, 211 insertions(+), 96 deletions(-)
 
+diff --git a/crates/slot-store/src/console_controls.rs b/crates/slot-store/src/console_controls.rs
+index 9f68a06..f8b7f17 100644
+--- a/crates/slot-store/src/console_controls.rs
++++ b/crates/slot-store/src/console_controls.rs
+@@ -127,3 +127,16 @@ pub fn reset_console_controls(root: &Path, platform: Platform) -> std::io::Resul
+         .into_iter()
+         .try_for_each(|g| write_console_binding(root, platform, g, factory.game(g)))
+ }
++
++/// Unbinds Turbo A and Turbo B in every system's own controls file that exists, so a card that had upstream's
++/// Turbo Buttons switch off keeps turbo off on the systems with their own controls too (ADR 0108, ADR 0113).
++pub fn unbind_console_turbo(root: &Path) -> std::io::Result<()> {
++    Platform::SHELVES
++        .into_iter()
++        .filter(|p| p.keeps_own_controls() && root.join(own_file(*p)).exists())
++        .try_for_each(|p| {
++            [GameButton::TurboA, GameButton::TurboB]
++                .into_iter()
++                .try_for_each(|g| write_console_binding(root, p, g, None))
++        })
++}
+diff --git a/crates/slot-store/src/lib.rs b/crates/slot-store/src/lib.rs
+index 4782101..9776f65 100644
+--- a/crates/slot-store/src/lib.rs
++++ b/crates/slot-store/src/lib.rs
+@@ -62,7 +62,8 @@ pub use collections::{
+ };
+ pub use config::{move_config, CONFIG_DIR};
+ pub use console_controls::{
+-    console_factory, read_console_controls, reset_console_controls, write_console_binding,
++    console_factory, read_console_controls, reset_console_controls, unbind_console_turbo,
++    write_console_binding,
+ };
+ pub use core::{
+     core_for_platform, read_selected_cores, write_selected_core, Core, SELECTED_CORE_FILE,
 diff --git a/crates/slot-store/src/ps1.rs b/crates/slot-store/src/ps1.rs
 index e35b13d..8691ff1 100644
 --- a/crates/slot-store/src/ps1.rs
@@ -419,6 +458,24 @@ index acb6ec4..699393a 100644
      }
  }
  
+diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
+index 0f1ca4c..0e431f9 100644
+--- a/crates/slot/src/app.rs
++++ b/crates/slot/src/app.rs
+@@ -5259,6 +5259,13 @@ impl App {
+             eprintln!("slot: turbo off: controls: {e}");
+             return;
+         }
++        // The systems with their own controls (ADR 0108) would still bind Turbo A and B on their own.
++        let written = slot_store::unbind_console_turbo(root);
++        self.card_writes.wrote("controls", &written);
++        if let Err(e) = written {
++            eprintln!("slot: turbo off: console controls: {e}");
++            return;
++        }
+         let written = write_slot_state(root, &self.state);
+         self.card_writes.wrote("state", &written);
+         match written {
 diff --git a/crates/slot/src/app/console_controls.rs b/crates/slot/src/app/console_controls.rs
 index 8da710d..c36b993 100644
 --- a/crates/slot/src/app/console_controls.rs
@@ -534,6 +591,68 @@ index 1a1da81..c76a7f9 100644
      };
      assert_eq!(
          pad_code(d.path(), Some(&cart), Platform::Cps2, false),
+diff --git a/crates/slot/tests/console_controls.rs b/crates/slot/tests/console_controls.rs
+index f9c239b..02b38fc 100644
+--- a/crates/slot/tests/console_controls.rs
++++ b/crates/slot/tests/console_controls.rs
+@@ -142,3 +142,57 @@ fn the_playstation_page_has_l2_and_r2_rows_on_l2_and_r2_and_flags_nothing() {
+         assert_eq!(a.clash(row), None, "{row:?} is flagged by default");
+     }
+ }
++
++// Upstream 1.16 moved a card's Turbo Buttons switch off to unbound Turbo A and B; a system with its own
++// controls file must lose its own Turbo bindings too, or turbo comes back there (ADR 0113).
++#[test]
++fn a_card_with_turbo_off_unbinds_turbo_on_the_systems_with_their_own_controls() {
++    let d = common::tmp_root_with_carts(&["Emerald"]);
++    let root = d.path();
++    common::clocked(root);
++    let state = root.join("Config/slot.state");
++    let text = std::fs::read_to_string(&state).unwrap();
++    std::fs::write(&state, format!("{text}turbo=0\n")).unwrap();
++    let x = Binding::plain(Device::X);
++    let y = Binding::plain(Device::Y);
++    slot_store::write_console_binding(root, Platform::Nes, GameButton::TurboA, x).unwrap();
++    slot_store::write_console_binding(root, Platform::Nes, GameButton::A, y).unwrap();
++    slot_store::write_console_binding(root, Platform::Snes, GameButton::TurboB, y).unwrap();
++
++    drop(App::boot(root));
++
++    let nes = slot_store::read_console_controls(root, Platform::Nes);
++    let snes = slot_store::read_console_controls(root, Platform::Snes);
++    assert_eq!(
++        nes.game(GameButton::TurboA),
++        None,
++        "NES keeps its own Turbo A"
++    );
++    assert_eq!(
++        nes.game(GameButton::TurboB),
++        None,
++        "NES keeps its own Turbo B"
++    );
++    assert_eq!(
++        snes.game(GameButton::TurboB),
++        None,
++        "SNES keeps its own Turbo B"
++    );
++    assert_eq!(nes.game(GameButton::A), y, "the NES A binding was lost");
++    assert!(
++        !root
++            .join(format!("Config/controls/{}.txt", Platform::Md.dir_name()))
++            .exists(),
++        "a system with no controls file of its own got one"
++    );
++    let state = std::fs::read_to_string(root.join("Config/slot.state")).unwrap();
++    assert!(!state.lines().any(|l| l.starts_with("turbo=")));
++
++    // A later choice in the per-system page is kept: the migration runs once.
++    slot_store::write_console_binding(root, Platform::Nes, GameButton::TurboA, x).unwrap();
++    drop(App::boot(root));
++    assert_eq!(
++        slot_store::read_console_controls(root, Platform::Nes).game(GameButton::TurboA),
++        x
++    );
++}
 diff --git a/crates/slot/tests/cpu_governor.rs b/crates/slot/tests/cpu_governor.rs
 index 2188838..9abf654 100644
 --- a/crates/slot/tests/cpu_governor.rs
