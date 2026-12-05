@@ -1,6 +1,6 @@
 # 0110. Rebase the patch set onto slot v1.14.0, hide upstream's slot updater and keep the BaseOS check
 
-- Status: Accepted. Amends [0109](0109-rebase-to-slot-v1-9-0.md) when accepted
+- Status: Accepted. Amends [0109](0109-rebase-to-slot-v1-9-0.md) when accepted. Frame Blending on the added shelves amended by [0113](0113-rebase-to-slot-v1-16-0.md)
 - Date: 2026-11-06
 - Deciders: maintainer (Felipe Paiva)
 - Related: [REBASE.md](../REBASE.md), [ADR 0109](0109-rebase-to-slot-v1-9-0.md), [ADR 0108](0108-console-buttons-on-the-in-game-controls-page.md), patch 0157, `SLOT_PIN`
