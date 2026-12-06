@@ -1,12 +1,12 @@
 More systems for [slot](https://github.com/BrandonKowalski/slot) on the Anbernic H700 handhelds
 (tested on the RG34XXSP), as a patch set on slot's own source. The base is in the tag: this release is
-built on slot's tagged release 1.15.2 (`3449869`), and `-ns.1` is our first release on it. It carries Scale
-(`-ns.2` on 1.14.0), Gamebit on the new shelves and its icons (`-ns.3` and later) too. GBA, GB and
+built on slot's tagged release 1.16.0 (`8fbc608`), and `-ns.1` is our first release on it. It carries Scale
+(`-ns.2` on 1.14.0), Gamebit on the new shelves and its icons (`-ns.3` on 1.14.0 and later) too. GBA, GB and
 GBC stay byte-identical to that slot.
 
 ## What is new
 
-Since slot's own 1.15.2, the patch set adds:
+Since slot's own 1.16.0, the patch set adds:
 
 - **More shelves**: Famicom Disk System, Sega CD / Mega-CD, PC Engine CD, PC Engine SuperGrafx,
   Atari 2600, Atari 7800, Virtual Boy, Neo Geo CD, PICO-8, and arcade boards on FinalBurn Neo (Neo Geo,
@@ -14,6 +14,12 @@ Since slot's own 1.15.2, the patch set adds:
   and Favorites.
 - **Scale on every shelf**: a Scale row on the Screen page of each added system, SP Screen (the default),
   Integer or Fit, saved per system. A shelf where the choices look the same hides the row.
+- **Frame Blending on every shelf**: slot's Frame Blending row (Off, Mix, Ghosting) on the Screen page of
+  each added system too, on the GPU like slot's own, saved per system. Off is the default.
+- **PlayStation Crop**: the PlayStation Picture row gains Crop, which cuts the black border a game draws
+  around its own picture (Castlevania: Symphony of the Night has one at the top and bottom). Crop finds the
+  border from the picture and never cuts more than a quarter of a side. Actual stays the default, and
+  Stretch and Actual draw as before.
 - **Gamebit on every shelf**: slot's web page lists, uploads, renames and removes games on the 23 added
   shelves too, with their own cart pictures and Libretro's system icons.
 - **Shelf order by release year**: Settings > General > Shelf Order, Classic or Release Year. The
@@ -31,17 +37,22 @@ Since slot's own 1.15.2, the patch set adds:
   aside), and long shelves scroll 3 carts at a time when you hold Left or Right.
 - A faster scan of the arcade shelves, and [BIOS] files kept off every shelf.
 
-## From slot 1.9 to 1.15
+## From slot 1.9 to 1.16
 
-This release carries everything slot added in 1.10 to 1.15. In 1.15: Collections (hold Y on a game to add it to one,
+This release carries everything slot added in 1.10 to 1.16. In 1.15.3 and 1.16: Resume on Insert and Resume on
+Power On take the place of Auto Load State and an eject always saves a state, the Turbo Buttons setting is gone (clear
+Turbo A and Turbo B in Controls instead; a card that had turbo off keeps it off on the added systems too), Frame
+Blending runs on the GPU, Game Boy carts with no label art get a handwritten title, Wallpaper has a Per Shelf choice
+and a `Default.png`, and Settings gains a System page with Battery Display, Nickname and Check for Updates. CPU and
+Shelf Order stay on General. In 1.15: Collections (hold Y on a game to add it to one,
 they stack behind Favorites on L2 / R2; a game of any shelf can go in one), Game Boy Advance Video behind Game Boy
 Advance (L2 / R2 on the GBA shelf switches), Kid Mode (Settings > General), Gambatte rumble, the cart clock in
 your city, Auto Load State with a Power On choice, and the LCD shader draws to fit 4:3 screens. ROM names with a stray space or dot at
 the end are renamed at boot on the Game Boy shelves only. From 1.10 to 1.14: the Gambatte core for Game Boy and Game
 Boy Color (START on a Game Boy cart switches between it and mGBA), the Scale, Stretch and Frame Blending
 rows, Shimmerless, Saturation and Contrast, the Network menu with Wi-Fi, Gamebit (slot's web page for the
-card) and Cart Studio. Scale is a row on every shelf (SP Screen, Integer, Fit, on the Screen page of each system); Stretch and Frame Blending are on the Game Boy shelves only, the added shelves keep their Picture row. In the
-Network menu, Check for Updates offers BaseOS updates only: slot's own list names slot's zip, which would
+card) and Cart Studio. Scale and Frame Blending are rows on every shelf (on the Screen page of each system); Stretch is
+on the Game Boy shelves only, the added shelves keep their Picture row. Check for Updates offers BaseOS updates only: slot's own list names slot's zip, which would
 replace this build with plain slot. Update this build as described below.
 
 ## Shelves
@@ -138,6 +149,8 @@ folders show. The README has the full steps.
   the frame budget. If one misses frames, set Renderer to Fast, then Sound Rate to 22 kHz, in the 32X
   Screen section. A 32X game left in `Games/MD` does not run there: move it to `Games/32X`.
 - Mega Drive stays provisional until its heavy-title gate passes.
+- PlayStation Crop learns the border while you play: a game that opens on a dark screen can widen its
+  crop once or twice in the first seconds, then it stays put until the next state load, disc change or reset.
 - Atari Lynx needs `BIOS/lynxboot.img` (512 bytes) and keeps progress in save states only (no EEPROM).
 - PICO-8 has no save states, no resume and no rewind, and FAKE-08 stops on a Lua error in some carts.
 - Arcade sets must match FinalBurn Neo 1.0.0.03; an older MAME set may lack a file. CPS3 is not
