@@ -5,7 +5,7 @@ Subject: [PATCH] sega-shaders
 
 (cherry picked from commit 7c691f153fce854be5b09d19195221dc34850ed1)
 ---
- crates/slot-store/src/lib.rs                 |   4 +-
+ crates/slot-store/src/lib.rs                 |   2 +
  crates/slot-store/src/sega_shader.rs         |  59 ++++++
  crates/slot-store/tests/sega_shader_state.rs |  57 ++++++
  crates/slot-ui/src/quick_menu.rs             |  42 ++++-
@@ -18,7 +18,7 @@ Subject: [PATCH] sega-shaders
  crates/slot/tests/render_sega_quick.rs       |  90 +++++++++
  crates/slot/tests/sega_ingame_shader.rs      |  75 ++++++++
  crates/slot/tests/sega_quick_shader.rs       | 187 +++++++++++++++++++
- 13 files changed, 649 insertions(+), 31 deletions(-)
+ 13 files changed, 648 insertions(+), 30 deletions(-)
  create mode 100644 crates/slot-store/src/sega_shader.rs
  create mode 100644 crates/slot-store/tests/sega_shader_state.rs
  create mode 100644 crates/slot/tests/render_sega_quick.rs
@@ -26,7 +26,7 @@ Subject: [PATCH] sega-shaders
  create mode 100644 crates/slot/tests/sega_quick_shader.rs
 
 diff --git a/crates/slot-store/src/lib.rs b/crates/slot-store/src/lib.rs
-index cb4a68a..862581e 100644
+index a76de63..3c5bc13 100644
 --- a/crates/slot-store/src/lib.rs
 +++ b/crates/slot-store/src/lib.rs
 @@ -28,6 +28,7 @@ mod retro_shader;
@@ -37,17 +37,14 @@ index cb4a68a..862581e 100644
  mod shelf_carts;
  mod shots;
  mod slot_state;
-@@ -62,8 +63,9 @@ pub use platform::Platform;
- pub use retro_shader::RetroShader;
- pub use ring::{is_stamp, StateEntry, StateRing, RING_MAX};
- pub use scan::{initial, is_hidden, listing, scan, scan_platform, sort_key, Cart, StoreError};
--pub use shots::{shot_stamp, ShotDir, ShotEntry, SCREENSHOTS_DIR};
+@@ -66,6 +67,7 @@ pub use scan::{
+     clean_label, initial, is_hidden, label_tags, listing, scan, scan_platform, sort_key, Cart,
+     StoreError,
+ };
 +pub use sega_shader::{read_sega_shaders, write_sega_shaders, SegaShaders, SEGA_SHADERS_FILE};
  pub use shelf_carts::{read_shelf_carts, write_shelf_carts, SHELF_CARTS_FILE};
-+pub use shots::{shot_stamp, ShotDir, ShotEntry, SCREENSHOTS_DIR};
+ pub use shots::{shot_stamp, ShotDir, ShotEntry, SCREENSHOTS_DIR};
  pub use slot_state::{
-     bezel_for_scale, bezel_scale, read_slot_state, write_slot_state, Appearance, AutoLoad,
-     BezelPick, Blending, KidMode, Recent, Scale, Shader, ShelfMode, SlotState, Stretch,
 diff --git a/crates/slot-store/src/sega_shader.rs b/crates/slot-store/src/sega_shader.rs
 new file mode 100644
 index 0000000..1c05bbb
@@ -177,7 +174,7 @@ index 0000000..61c40b0
 +    assert_eq!(read_slot_state(d.path()), SlotState::default());
 +}
 diff --git a/crates/slot-ui/src/quick_menu.rs b/crates/slot-ui/src/quick_menu.rs
-index c92be5f..198f907 100644
+index 705f4c7..96efcef 100644
 --- a/crates/slot-ui/src/quick_menu.rs
 +++ b/crates/slot-ui/src/quick_menu.rs
 @@ -144,6 +144,12 @@ pub enum QuickRow {
@@ -193,7 +190,7 @@ index c92be5f..198f907 100644
      GbaOverlay,
      GbOverlay,
      GbcOverlay,
-@@ -151,7 +157,7 @@ pub enum QuickRow {
+@@ -153,7 +159,7 @@ pub enum QuickRow {
  }
  
  impl QuickRow {
@@ -202,7 +199,7 @@ index c92be5f..198f907 100644
          QuickRow::FastForward,
          QuickRow::FastForwardSound,
          QuickRow::Screen,
-@@ -287,6 +293,12 @@ impl QuickRow {
+@@ -289,6 +295,12 @@ impl QuickRow {
          QuickRow::SnesShader,
          QuickRow::ScreenNes,
          QuickRow::ScreenSnes,
@@ -215,7 +212,7 @@ index c92be5f..198f907 100644
          QuickRow::GbaOverlay,
          QuickRow::GbOverlay,
          QuickRow::GbcOverlay,
-@@ -409,13 +421,16 @@ impl QuickRow {
+@@ -416,13 +428,16 @@ impl QuickRow {
          QuickRow::ScPictureNext,
      ];
  
@@ -233,7 +230,7 @@ index c92be5f..198f907 100644
      ];
  
      pub const SCREEN_GENERAL: [QuickRow; 4] = [
-@@ -510,7 +525,10 @@ impl QuickRow {
+@@ -516,7 +531,10 @@ impl QuickRow {
              | QuickRow::ScreenGbc
              | QuickRow::ScreenGb
              | QuickRow::ScreenNes
@@ -245,7 +242,7 @@ index c92be5f..198f907 100644
              QuickRow::Brightness
              | QuickRow::BlueLight
              | QuickRow::Saturation
-@@ -605,6 +623,9 @@ impl QuickRow {
+@@ -610,6 +628,9 @@ impl QuickRow {
              | QuickRow::Blending => &QuickRow::PLAY_SCREEN,
              QuickRow::NesShader => &QuickRow::SCREEN_NES,
              QuickRow::SnesShader => &QuickRow::SCREEN_SNES,
@@ -255,7 +252,7 @@ index c92be5f..198f907 100644
              _ => &QuickRow::MAIN,
          }
      }
-@@ -629,6 +650,9 @@ impl QuickRow {
+@@ -635,6 +656,9 @@ impl QuickRow {
              QuickRow::ShelfPrev => Some(QuickRow::ControlsShelf),
              QuickRow::NesShader => Some(QuickRow::ScreenNes),
              QuickRow::SnesShader => Some(QuickRow::ScreenSnes),
@@ -265,7 +262,7 @@ index c92be5f..198f907 100644
              QuickRow::CollPrev => Some(QuickRow::ControlsCollections),
              QuickRow::ControlsCollections => Some(QuickRow::Controls),
              _ => None,
-@@ -678,6 +702,9 @@ impl QuickRow {
+@@ -685,6 +709,9 @@ impl QuickRow {
              QuickRow::ScreenGb => Some(QuickRow::SCREEN_GB[0]),
              QuickRow::ScreenNes => Some(QuickRow::SCREEN_NES[0]),
              QuickRow::ScreenSnes => Some(QuickRow::SCREEN_SNES[0]),
@@ -275,7 +272,7 @@ index c92be5f..198f907 100644
              _ => None,
          }
      }
-@@ -826,6 +853,12 @@ impl QuickRow {
+@@ -835,6 +862,12 @@ impl QuickRow {
              QuickRow::SnesShader => "Shader",
              QuickRow::ScreenNes => "NES",
              QuickRow::ScreenSnes => "SNES",
@@ -288,7 +285,7 @@ index c92be5f..198f907 100644
              QuickRow::GbaOverlay
              | QuickRow::GbOverlay
              | QuickRow::GbcOverlay
-@@ -879,6 +912,9 @@ impl QuickRow {
+@@ -890,6 +923,9 @@ impl QuickRow {
                  | QuickRow::RommDisconnect
                  | QuickRow::ScreenNes
                  | QuickRow::ScreenSnes
@@ -313,10 +310,10 @@ index ce24cc4..f1fbe6b 100644
  
  impl QuickValue {
 diff --git a/crates/slot-ui/tests/quick_menu.rs b/crates/slot-ui/tests/quick_menu.rs
-index d393fb2..3867ef3 100644
+index d6ade0f..8787fea 100644
 --- a/crates/slot-ui/tests/quick_menu.rs
 +++ b/crates/slot-ui/tests/quick_menu.rs
-@@ -114,7 +114,7 @@ fn the_rows_run_in_the_order_the_user_chose() {
+@@ -123,7 +123,7 @@ fn the_rows_run_in_the_order_the_user_chose() {
      );
      assert_eq!(
          QuickRow::SCREEN.map(QuickRow::label),
@@ -325,15 +322,15 @@ index d393fb2..3867ef3 100644
      );
      assert_eq!(
          QuickRow::SCREEN_GENERAL.map(QuickRow::label),
-@@ -213,7 +213,7 @@ fn the_rows_run_in_the_order_the_user_chose() {
+@@ -222,7 +222,7 @@ fn the_rows_run_in_the_order_the_user_chose() {
              QuickRow::RommPair,
              QuickRow::RommDisconnect,
              QuickRow::ScreenNes,
--            QuickRow::ScreenSnes
-+            QuickRow::ScreenSnes, QuickRow::ScreenGg, QuickRow::ScreenSms, QuickRow::ScreenMd
+-            QuickRow::ScreenSnes,
++            QuickRow::ScreenSnes, QuickRow::ScreenGg, QuickRow::ScreenSms, QuickRow::ScreenMd,
+             QuickRow::System
          ]
      );
-     for page in [
 diff --git a/crates/slot-ui/tests/quick_retro.rs b/crates/slot-ui/tests/quick_retro.rs
 index 6762304..e95a0e8 100644
 --- a/crates/slot-ui/tests/quick_retro.rs
@@ -385,10 +382,10 @@ index 6762304..e95a0e8 100644
          assert_eq!(console.child(), Some(row));
          assert_eq!(row.page(), [row]);
 diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
-index c817dad..28f7dcc 100644
+index 9ea7a91..a71f811 100644
 --- a/crates/slot/src/app.rs
 +++ b/crates/slot/src/app.rs
-@@ -841,6 +841,7 @@ pub struct App {
+@@ -936,6 +936,7 @@ pub struct App {
      guide_help_face: Option<((TexId, u32, u32), TexId)>,
      shelf_carts: Vec<(String, Recent)>,
      frame_w: u32,
@@ -396,7 +393,7 @@ index c817dad..28f7dcc 100644
      rested: Option<(usize, usize)>,
  }
  
-@@ -1233,6 +1234,7 @@ impl App {
+@@ -1364,6 +1365,7 @@ impl App {
              powering_off: false,
              shelf_carts: Vec::new(),
              frame_w: 0,
@@ -404,15 +401,15 @@ index c817dad..28f7dcc 100644
              rested: None,
          }
      }
-@@ -1260,6 +1262,7 @@ impl App {
-         app.shortcuts = read_shortcuts(root);
-         app.controls = read_controls(root);
+@@ -1396,6 +1398,7 @@ impl App {
+             app.turbo_off_moves_to_controls(root);
+         }
          app.shelf_carts = slot_store::read_shelf_carts(root);
 +        app.sega_shaders = slot_store::read_sega_shaders(root);
          app.install_collections(slot_store::read_collections(root));
          app.restock_recents();
          app.restock_favorites();
-@@ -2767,6 +2770,9 @@ impl App {
+@@ -2913,6 +2916,9 @@ impl App {
              (QuickRow::Shader, Platform::Gbc) => QuickRow::GbcShader,
              (QuickRow::Shader, Platform::Nes) => QuickRow::NesShader,
              (QuickRow::Shader, Platform::Snes) => QuickRow::SnesShader,
@@ -422,7 +419,7 @@ index c817dad..28f7dcc 100644
              (QuickRow::ColourCorrection, Platform::Gba) => QuickRow::GbaColourCorrection,
              (QuickRow::ColourCorrection, Platform::Gb) => QuickRow::GbColourCorrection,
              (QuickRow::ColourCorrection, Platform::Gbc) => QuickRow::GbcColourCorrection,
-@@ -2846,6 +2852,9 @@ impl App {
+@@ -2992,6 +2998,9 @@ impl App {
              QuickRow::GbcShader => Some(shader_value(self.state.shader_gbc)),
              QuickRow::NesShader => Some(shader_value(self.state.shader_nes)),
              QuickRow::SnesShader => Some(shader_value(self.state.shader_snes)),
@@ -431,8 +428,8 @@ index c817dad..28f7dcc 100644
 +            QuickRow::MdShader => Some(shader_value(self.sega_shaders.md)),
              QuickRow::Rumble => Some(QuickValue::flag(self.state.rumble)),
              QuickRow::LeftStick => Some(QuickValue::flag(self.state.left_stick_dpad)),
-             QuickRow::AutoLoad => Some(match self.state.auto_load {
-@@ -2932,6 +2941,9 @@ impl App {
+             QuickRow::ResumeInsert => Some(QuickValue::flag(self.state.resume_insert)),
+@@ -3079,6 +3088,9 @@ impl App {
              | QuickRow::ScreenGb
              | QuickRow::ScreenNes
              | QuickRow::ScreenSnes
@@ -442,7 +439,7 @@ index c817dad..28f7dcc 100644
              | QuickRow::GbBezel
              | QuickRow::GbcBezel
              | QuickRow::GbaOverlay
-@@ -3636,10 +3648,9 @@ impl App {
+@@ -3857,10 +3869,9 @@ impl App {
              self.state.wallpaper,
              WallpaperPick::File(_) | WallpaperPick::Random | WallpaperPick::Shelf
          );
@@ -456,7 +453,7 @@ index c817dad..28f7dcc 100644
          if self.state.kid_mode != KidMode::OneShelf {
              hidden.push(QuickRow::KidShelf);
          }
-@@ -4813,7 +4824,9 @@ impl App {
+@@ -5113,7 +5124,9 @@ impl App {
              Platform::Gbc => self.state.shader_gbc,
              Platform::Nes => self.state.shader_nes,
              Platform::Snes => self.state.shader_snes,
@@ -467,7 +464,7 @@ index c817dad..28f7dcc 100644
          }
      }
  
-@@ -5566,7 +5579,10 @@ impl App {
+@@ -6715,7 +6728,10 @@ impl App {
              | QuickRow::ControlsCollections
              | QuickRow::ControlsInGame
              | QuickRow::ScreenNes
@@ -479,7 +476,7 @@ index c817dad..28f7dcc 100644
                  if let Some(row) = row.child() {
                      let row = row.shown(&self.hidden_rows())[0];
                      self.phase = Phase::QuickMenu { row };
-@@ -5676,7 +5692,10 @@ impl App {
+@@ -6825,7 +6841,10 @@ impl App {
              | QuickRow::ScGuideScPictureNext
              | QuickRow::LidOff
              | QuickRow::NesShader
@@ -491,7 +488,7 @@ index c817dad..28f7dcc 100644
          }
      }
  
-@@ -5717,6 +5736,10 @@ impl App {
+@@ -6865,6 +6884,10 @@ impl App {
              return;
          }
          let row = self.playing_row(row);
@@ -502,15 +499,15 @@ index c817dad..28f7dcc 100644
          if let QuickRow::Saturation | QuickRow::Contrast = row {
              let (level, max) = match row {
                  QuickRow::Saturation => (&mut self.state.saturation, SATURATION_MAX),
-@@ -5900,6 +5923,7 @@ impl App {
-             }
+@@ -7045,6 +7068,7 @@ impl App {
              QuickRow::Theme => s.appearance = s.appearance.toggle(),
+             QuickRow::BatteryDisplay => s.battery_display = s.battery_display.step(right),
              QuickRow::NesShader | QuickRow::SnesShader => crate::retro_quick::step(s, row, right),
 +            QuickRow::GgShader | QuickRow::SmsShader | QuickRow::MdShader => return,
              QuickRow::WallpaperTint => s.wallpaper_tint = s.wallpaper_tint.step(right),
              QuickRow::ScreenGeneral
              | QuickRow::Brightness
-@@ -5940,6 +5964,9 @@ impl App {
+@@ -7085,6 +7109,9 @@ impl App {
              | QuickRow::ScreenGb
              | QuickRow::ScreenNes
              | QuickRow::ScreenSnes
@@ -520,7 +517,7 @@ index c817dad..28f7dcc 100644
              | QuickRow::GbBezel
              | QuickRow::GbcBezel
              | QuickRow::GbaOverlay
-@@ -6041,7 +6068,9 @@ impl App {
+@@ -7188,7 +7215,9 @@ impl App {
              Platform::Gbc => (&mut self.state.shader_gbc, &Shader::GB[..]),
              Platform::Nes => (&mut self.state.shader_nes, &Shader::RETRO[..]),
              Platform::Snes => (&mut self.state.shader_snes, &Shader::RETRO[..]),
@@ -531,7 +528,7 @@ index c817dad..28f7dcc 100644
          };
          *shader = shader.step(choices, right);
          let said = match *shader {
-@@ -6054,6 +6083,7 @@ impl App {
+@@ -7201,6 +7230,7 @@ impl App {
              Shader::Retro(s) => Toast::Retro(s),
          };
          self.persist();
@@ -539,7 +536,7 @@ index c817dad..28f7dcc 100644
          self.hud.toast(said, self.now());
      }
  
-@@ -6914,6 +6944,13 @@ impl App {
+@@ -8090,6 +8120,13 @@ impl App {
          self.card_writes.wrote("slot.state", &written);
      }
  

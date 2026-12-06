@@ -39,26 +39,26 @@ controls its 0f895d3 and SELECT doing nothing on horizontal games its
  create mode 100644 crates/slot/tests/wswan_then_gba.rs
 
 diff --git a/crates/slot/src/emu.rs b/crates/slot/src/emu.rs
-index 4e9faf9..b49e9ef 100644
+index 7a7e5ee..3aabc40 100644
 --- a/crates/slot/src/emu.rs
 +++ b/crates/slot/src/emu.rs
-@@ -102,6 +102,7 @@ struct Shared {
+@@ -101,6 +101,7 @@ struct Shared {
+     rewind: AtomicBool,
      rewind_fill: AtomicU8,
-     turbo: AtomicBool,
      pass_through: AtomicBool,
 +    ws_pad: AtomicU8,
      frame_w: AtomicU32,
      recording: AtomicBool,
      stop: AtomicBool,
-@@ -186,6 +187,7 @@ impl EmuHandle {
+@@ -211,6 +212,7 @@ impl EmuHandle {
+             rewind: AtomicBool::new(false),
              rewind_fill: AtomicU8::new(0),
-             turbo: AtomicBool::new(true),
              pass_through: AtomicBool::new(false),
 +            ws_pad: AtomicU8::new(0),
              frame_w: AtomicU32::new(0),
              recording: AtomicBool::new(true),
              stop: AtomicBool::new(false),
-@@ -406,6 +408,10 @@ impl EmuHandle {
+@@ -442,6 +444,10 @@ impl EmuHandle {
          self.shared.pass_through.store(on, Ordering::Relaxed);
      }
  
@@ -69,7 +69,7 @@ index 4e9faf9..b49e9ef 100644
      pub fn passes_through(&self) -> bool {
          self.shared.pass_through.load(Ordering::Relaxed)
      }
-@@ -664,6 +670,7 @@ impl Worker {
+@@ -696,6 +702,7 @@ impl Worker {
          let mut rate = TickRate::new(Instant::now(), 0);
          let mut stalled = false;
          let mut turbo_frame = 0u32;
@@ -77,7 +77,7 @@ index 4e9faf9..b49e9ef 100644
          let mut transport: Option<Box<dyn LinkChannel>> = None;
          let mut cable: Option<Cable> = None;
          let mut cable_presents = 0u32;
-@@ -809,9 +816,15 @@ impl Worker {
+@@ -842,8 +849,14 @@ impl Worker {
                      ran += 1;
                      let last = ran >= ceiling
                          || (speed == Speed::Fast && cost.last(began.elapsed(), budget));
@@ -86,19 +86,18 @@ index 4e9faf9..b49e9ef 100644
 +                        self.shared.ws_pad.load(Ordering::Relaxed),
 +                        input,
 +                    );
-                     let input = input.apply(
-                         TurboMode::from_flags(
--                            self.shared.pass_through.load(Ordering::Relaxed) || core.takes_xy(),
-+                            (self.shared.pass_through.load(Ordering::Relaxed) && !ws.on())
-+                                || core.takes_xy(),
-                             self.shared.turbo.load(Ordering::Relaxed),
-                         ),
+                     let input = mask_for(
+-                        self.shared.pass_through.load(Ordering::Relaxed) || core.takes_xy(),
++                        (self.shared.pass_through.load(Ordering::Relaxed) && !ws.on())
++                            || core.takes_xy(),
+                         input,
                          turbo_frame,
+                     );
 diff --git a/crates/slot/src/lib.rs b/crates/slot/src/lib.rs
-index 14c3d64..d044c93 100644
+index a87f90f..5be0fd0 100644
 --- a/crates/slot/src/lib.rs
 +++ b/crates/slot/src/lib.rs
-@@ -90,5 +90,6 @@ pub mod thumb_sized;
+@@ -94,5 +94,6 @@ pub mod update;
  pub mod video_mode;
  pub mod wallpaper;
  pub mod wifi;
@@ -106,11 +105,11 @@ index 14c3d64..d044c93 100644
  pub mod ws_load;
  pub mod ws_refresh;
 diff --git a/crates/slot/src/session.rs b/crates/slot/src/session.rs
-index a750c42..95cfe28 100644
+index c78a677..af2759b 100644
 --- a/crates/slot/src/session.rs
 +++ b/crates/slot/src/session.rs
-@@ -694,6 +694,10 @@ impl Session {
-         emu.set_driven(self.driven);
+@@ -712,6 +712,10 @@ impl Session {
+         emu.set_fixed_present(self.fixed_present);
          emu.set_native_pal(self.app.native_pal(loaded.platform));
          emu.set_pass_through(loaded.platform.passes_xy_through());
 +        emu.set_ws_pad(crate::ws_input::pad_code(

@@ -1,0 +1,1005 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Paiva <42199148+felipecpaiva@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 11:26:28 +0400
+Subject: [PATCH] ps1-crop
+
+---
+ crates/slot-retro/src/canvas.rs         |   2 +
+ crates/slot-retro/src/core.rs           |   5 +
+ crates/slot-retro/src/lib.rs            |   2 +
+ crates/slot-retro/src/libretro.rs       |  21 +-
+ crates/slot-retro/src/picture_border.rs | 116 ++++++++
+ crates/slot/src/app.rs                  |  19 +-
+ crates/slot/src/emu.rs                  |  35 ++-
+ crates/slot/src/platform_video.rs       |  29 +-
+ crates/slot/src/session.rs              |   1 +
+ crates/slot/tests/crop_overscan.rs      |   3 +-
+ crates/slot/tests/ps1_canvas.rs         |  18 ++
+ crates/slot/tests/ps1_crop.rs           | 376 ++++++++++++++++++++++++
+ crates/slot/tests/ps1_input.rs          |  21 +-
+ crates/slot/tests/ps1_screen.rs         |  13 +-
+ crates/slot/tests/snes_select.rs        |  10 +-
+ crates/slot/tests/system_picture.rs     |   2 +-
+ 16 files changed, 640 insertions(+), 33 deletions(-)
+ create mode 100644 crates/slot-retro/src/picture_border.rs
+ create mode 100644 crates/slot/tests/ps1_crop.rs
+
+diff --git a/crates/slot-retro/src/canvas.rs b/crates/slot-retro/src/canvas.rs
+index fb4d68a..d1ec000 100644
+--- a/crates/slot-retro/src/canvas.rs
++++ b/crates/slot-retro/src/canvas.rs
+@@ -33,6 +33,7 @@ pub struct HostExtra {
+     pub quarter: bool,
+     pub pad_names: Vec<(u32, String)>,
+     pub polled: u16,
++    pub border: crate::picture_border::PictureBorder,
+ }
+ 
+ impl Default for HostExtra {
+@@ -56,6 +57,7 @@ impl Default for HostExtra {
+             quarter: false,
+             pad_names: Vec::new(),
+             polled: 0,
++            border: crate::picture_border::PictureBorder::default(),
+         }
+     }
+ }
+diff --git a/crates/slot-retro/src/core.rs b/crates/slot-retro/src/core.rs
+index e352486..511f19a 100644
+--- a/crates/slot-retro/src/core.rs
++++ b/crates/slot-retro/src/core.rs
+@@ -130,6 +130,11 @@ pub trait RetroCore: Send {
+     fn frame_width(&self) -> u32 {
+         0
+     }
++    /// The union of the game's content boxes on a filled canvas since the last reset (PS1 Crop).
++    fn picture_border(&self) -> Option<[u32; 4]> {
++        None
++    }
++    fn reset_picture_border(&mut self) {}
+     fn set_initial_disc(&mut self, _index: u32, _path: &Path) {}
+     fn next_disc(&mut self) {}
+     fn take_disc_event(&mut self) -> Option<DiscEvent> {
+diff --git a/crates/slot-retro/src/lib.rs b/crates/slot-retro/src/lib.rs
+index 01aa228..fc825e0 100644
+--- a/crates/slot-retro/src/lib.rs
++++ b/crates/slot-retro/src/lib.rs
+@@ -14,6 +14,7 @@ mod libretro;
+ mod link;
+ mod mock;
+ mod pad_names;
++mod picture_border;
+ pub mod rtc;
+ mod rumble;
+ mod turbo_mode;
+@@ -28,5 +29,6 @@ pub use ffi::{
+ pub use libretro::LibretroCore;
+ pub use link::{Link, LinkChannel, LoopbackLink};
+ pub use mock::MockCore;
++pub use picture_border::{content_box, pack_border, unpack_border, PictureBorder};
+ pub use rumble::Rumble;
+ pub use turbo_mode::TurboMode;
+diff --git a/crates/slot-retro/src/libretro.rs b/crates/slot-retro/src/libretro.rs
+index 3323543..a7e2cc5 100644
+--- a/crates/slot-retro/src/libretro.rs
++++ b/crates/slot-retro/src/libretro.rs
+@@ -727,9 +727,16 @@ impl RetroCore for LibretroCore {
+         }
+         self.host.inputs = [p1.0, p2.0];
+         self.extra.latch_sticks();
+-        let _a = Active::bind(&mut self.host);
+-        let _e = ExtraGuard::bind(&mut self.extra);
+-        unsafe { (self.api.run)() };
++        {
++            let _a = Active::bind(&mut self.host);
++            let _e = ExtraGuard::bind(&mut self.extra);
++            unsafe { (self.api.run)() };
++        }
++        if self.extra.fills {
++            self.extra
++                .border
++                .observe(&self.host.video, self.extra.canvas);
++        }
+     }
+ 
+     fn reset(&mut self) {
+@@ -867,6 +874,14 @@ impl RetroCore for LibretroCore {
+         self.extra.frame.0
+     }
+ 
++    fn picture_border(&self) -> Option<[u32; 4]> {
++        self.extra.border.rect()
++    }
++
++    fn reset_picture_border(&mut self) {
++        self.extra.border.reset();
++    }
++
+     fn set_initial_disc(&mut self, index: u32, path: &Path) {
+         LibretroCore::set_initial_disc(self, index, path);
+     }
+diff --git a/crates/slot-retro/src/picture_border.rs b/crates/slot-retro/src/picture_border.rs
+new file mode 100644
+index 0000000..9394faa
+--- /dev/null
++++ b/crates/slot-retro/src/picture_border.rs
+@@ -0,0 +1,116 @@
++/// The game's own black border on a filled canvas (PS1 Crop, ADR 0113): every `EVERY`th frame the core runs, the box of
++/// pixels that are not near black is added to a union that only grows until `reset` (game start, state load, disc
++/// change). It counts frames run, not frames drawn: a still picture is sent once and then only repeated.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct PictureBorder {
++    seen: u32,
++    union: Option<[u32; 4]>,
++}
++
++impl PictureBorder {
++    /// Frames between two scans.
++    pub const EVERY: u32 = 30;
++    /// A channel above this is content; the game's black border sits at or under it.
++    pub const DARK: u8 = 16;
++
++    /// Counts a frame run and scans the canvas on every `EVERY`th one. `video` is the canvas in BGRX bytes.
++    pub fn observe(&mut self, video: &[u8], canvas: (u32, u32)) {
++        self.seen += 1;
++        if !self.seen.is_multiple_of(Self::EVERY) {
++            return;
++        }
++        self.add(content_box(video, canvas));
++    }
++
++    pub fn add(&mut self, found: Option<[u32; 4]>) {
++        let Some([x0, y0, x1, y1]) = found else {
++            return;
++        };
++        self.union = Some(match self.union {
++            Some([a0, b0, a1, b1]) => [a0.min(x0), b0.min(y0), a1.max(x1), b1.max(y1)],
++            None => [x0, y0, x1, y1],
++        });
++    }
++
++    pub fn reset(&mut self) {
++        *self = PictureBorder::default();
++    }
++
++    /// The union of the content boxes seen so far, `[x0, y0, x1, y1)` in canvas pixels, if any frame had content.
++    pub fn rect(&self) -> Option<[u32; 4]> {
++        self.union
++    }
++}
++
++/// The box `[x0, y0, x1, y1)` of the pixels with a channel above `PictureBorder::DARK`, or None for a dark frame.
++pub fn content_box(video: &[u8], (w, h): (u32, u32)) -> Option<[u32; 4]> {
++    let (w, h) = (w as usize, h as usize);
++    if w == 0 || h == 0 || video.len() < w * h * 4 {
++        return None;
++    }
++    let lit = |px: &[u8]| {
++        px[0] > PictureBorder::DARK || px[1] > PictureBorder::DARK || px[2] > PictureBorder::DARK
++    };
++    let row = |y: usize| &video[y * w * 4..(y + 1) * w * 4];
++    let top = (0..h).find(|&y| row(y).chunks_exact(4).any(lit))?;
++    let bottom = (top..h).rev().find(|&y| row(y).chunks_exact(4).any(lit))?;
++    let (mut left, mut right) = (w, 0);
++    for y in top..=bottom {
++        let r = row(y);
++        if let Some(x) = r.chunks_exact(4).take(left).position(lit) {
++            left = x;
++        }
++        if let Some(x) = r.chunks_exact(4).skip(right).rposition(lit) {
++            right = right + x + 1;
++        }
++    }
++    Some([left as u32, top as u32, right as u32, bottom as u32 + 1])
++}
++
++/// Packs a content box `[x0, y0, x1, y1)` into one word, 16 bits a side, for an atomic; 0 is no box (x1 is never 0 in
++/// a box).
++pub fn pack_border(rect: Option<[u32; 4]>) -> u64 {
++    rect.map_or(0, |r| {
++        r.iter().fold(0u64, |word, side| {
++            word << 16 | u64::from(*side.min(&0xffff))
++        })
++    })
++}
++
++pub fn unpack_border(word: u64) -> Option<[u32; 4]> {
++    (word != 0).then(|| [48, 32, 16, 0].map(|shift| (word >> shift & 0xffff) as u32))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_packed_content_box_reads_back_whole_and_no_box_reads_back_none() {
++        for rect in [
++            None,
++            Some([0, 0, 1, 1]),
++            Some([3, 48, 640, 448]),
++            Some([0, 0, 640, 480]),
++        ] {
++            assert_eq!(unpack_border(pack_border(rect)), rect);
++        }
++    }
++
++    #[test]
++    fn scanning_a_black_640_by_480_canvas_takes_well_under_a_frame_on_the_host() {
++        // A black frame is the worst case: every pixel is read before the scan gives up.
++        let video = vec![0u8; 640 * 480 * 4];
++        let mut best = std::time::Duration::MAX;
++        for _ in 0..10 {
++            let start = std::time::Instant::now();
++            let found = content_box(std::hint::black_box(&video), (640, 480));
++            best = best.min(start.elapsed());
++            assert_eq!(found, None);
++        }
++        assert!(
++            best < std::time::Duration::from_millis(8),
++            "best scan took {best:?}"
++        );
++    }
++}
+diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
+index fb550d4..53b4ae4 100644
+--- a/crates/slot/src/app.rs
++++ b/crates/slot/src/app.rs
+@@ -960,6 +960,7 @@ pub struct App {
+     guide_help_face: Option<((TexId, u32, u32), TexId)>,
+     shelf_carts: Vec<(String, Recent)>,
+     frame_w: u32,
++    picture_border: Option<[u32; 4]>,
+     sega_shaders: slot_store::SegaShaders,
+     pictures: crate::platform_video::SystemPictures,
+     pal_speeds: crate::pal_speed::PalSpeeds,
+@@ -1415,6 +1416,7 @@ impl App {
+             powering_off: false,
+             shelf_carts: Vec::new(),
+             frame_w: 0,
++            picture_border: None,
+             sega_shaders: slot_store::SegaShaders::default(),
+             pictures: crate::platform_video::SystemPictures::default(),
+             pal_speeds: crate::pal_speed::PalSpeeds::default(),
+@@ -4658,6 +4660,10 @@ impl App {
+         self.frame_w = w;
+     }
+ 
++    pub fn set_picture_border(&mut self, border: Option<[u32; 4]>) {
++        self.picture_border = border;
++    }
++
+     pub fn source_rect(&self) -> [f32; 4] {
+         if let Some([source, _]) = crate::arcade_turn::upright_rects(self.platform, self.vertical) {
+             return source;
+@@ -4673,13 +4679,22 @@ impl App {
+ 
+     fn picture(&self) -> (Sizing, [f32; 4]) {
+         let platform = self.playing_platform();
+-        video_mode::picture_for(
++        let canvas = self.core.game_canvas(platform, self.vertical);
++        let (sizing, source) = video_mode::picture_for(
+             platform,
+             self.picture_size(platform, self.video_mode),
+-            self.core.game_canvas(platform, self.vertical),
++            canvas,
+             self.video_mode,
+             self.drawn_scale(platform),
+             self.resolved_stretch(platform),
++        );
++        if self.video_mode != VideoMode::Crop || !crate::platform_video::crops_border(platform) {
++            return (sizing, source);
++        }
++        // Crop is Stretch's layout over the game's content box, or plain Stretch until a frame showed content.
++        (
++            sizing,
++            crate::platform_video::border_source(self.picture_border, canvas).unwrap_or(source),
+         )
+     }
+ 
+diff --git a/crates/slot/src/emu.rs b/crates/slot/src/emu.rs
+index f84567f..b197001 100644
+--- a/crates/slot/src/emu.rs
++++ b/crates/slot/src/emu.rs
+@@ -104,6 +104,7 @@ struct Shared {
+     pass_through: AtomicBool,
+     ws_pad: AtomicU8,
+     frame_w: AtomicU32,
++    border: AtomicU64,
+     recording: AtomicBool,
+     stop: AtomicBool,
+     volume: AtomicU8,
+@@ -220,6 +221,7 @@ impl EmuHandle {
+             pass_through: AtomicBool::new(false),
+             ws_pad: AtomicU8::new(0),
+             frame_w: AtomicU32::new(0),
++            border: AtomicU64::new(0),
+             recording: AtomicBool::new(true),
+             stop: AtomicBool::new(false),
+             volume: AtomicU8::new(100),
+@@ -479,6 +481,11 @@ impl EmuHandle {
+         self.shared.frame_w.load(Ordering::Relaxed)
+     }
+ 
++    /// The game's content box on the canvas since the last game start, state load or disc change (PS1 Crop).
++    pub fn picture_border(&self) -> Option<[u32; 4]> {
++        slot_retro::unpack_border(self.shared.border.load(Ordering::Relaxed))
++    }
++
+     pub fn set_rewind_recording(&self, on: bool) {
+         self.shared.recording.store(on, Ordering::Relaxed);
+     }
+@@ -638,13 +645,19 @@ struct Worker {
+ }
+ 
+ impl Worker {
+-    fn keep_disc_event(&self, core: &mut dyn RetroCore) {
+-        let Some(event) = core.take_disc_event() else {
+-            return;
+-        };
++    fn keep_disc_event(&self, core: &mut dyn RetroCore) -> Option<DiscEvent> {
++        let event = core.take_disc_event()?;
+         if let Ok(mut slot) = self.shared.disc_event.lock() {
+             *slot = Some(event);
+         }
++        Some(event)
++    }
++
++    /// Starts PS1 Crop's content box over (a reset, a loaded state, another disc) and unpublishes the old one at
++    /// once, so a paused game does not keep the old crop until its next frame (ADR 0113).
++    fn forget_border(&self, core: &mut dyn RetroCore) {
++        core.reset_picture_border();
++        self.shared.border.store(0, Ordering::Relaxed);
+     }
+ 
+     fn keep_fds_side(&self, core: &mut dyn RetroCore) {
+@@ -1012,6 +1025,10 @@ impl Worker {
+                 self.shared
+                     .frame_w
+                     .store(core.frame_width(), Ordering::Relaxed);
++                self.shared.border.store(
++                    slot_retro::pack_border(core.picture_border()),
++                    Ordering::Relaxed,
++                );
+                 self.publish(core.video_xrgb8888());
+                 self.frame_done(served);
+ 
+@@ -1167,15 +1184,18 @@ impl Worker {
+                 Err(e) => eprintln!("slot: {e}"),
+             },
+             Cmd::Load(state) => {
+-                if let Err(e) = core.unserialize(&self.for_core(state)) {
+-                    eprintln!("slot: {e}");
++                match core.unserialize(&self.for_core(state)) {
++                    Ok(()) => self.forget_border(core),
++                    Err(e) => eprintln!("slot: {e}"),
+                 }
+                 self.shared.cuts.fetch_add(1, Ordering::Relaxed);
+                 self.keep_disc_event(core);
+             }
+             Cmd::NextDisc => {
+                 core.next_disc();
+-                self.keep_disc_event(core);
++                if let Some(DiscEvent::Swapped(_)) = self.keep_disc_event(core) {
++                    self.forget_border(core);
++                }
+             }
+             Cmd::FlipDisk => crate::fds_disk::start(&self.shared.fds_flip, core),
+             Cmd::Refresh => match core.serialize() {
+@@ -1238,6 +1258,7 @@ impl Worker {
+             }
+             Cmd::Reset => {
+                 core.reset();
++                self.forget_border(core);
+                 self.shared.cuts.fetch_add(1, Ordering::Relaxed);
+             }
+             Cmd::EndLink => {
+diff --git a/crates/slot/src/platform_video.rs b/crates/slot/src/platform_video.rs
+index 675d70f..777ec9a 100644
+--- a/crates/slot/src/platform_video.rs
++++ b/crates/slot/src/platform_video.rs
+@@ -68,7 +68,8 @@ pub fn default_video_mode(platform: Platform) -> VideoMode {
+ 
+ pub fn picture_choices(platform: Platform) -> &'static [VideoMode] {
+     use VideoMode::{Actual, Crop, FourThree, Stretch};
+-    match (platform.overscan() == (0, 0), offers_four_three(platform)) {
++    let no_crop = platform.overscan() == (0, 0) && !crops_border(platform);
++    match (no_crop, offers_four_three(platform)) {
+         (true, false) => &[Stretch, Actual],
+         (true, true) => &[Stretch, Actual, FourThree],
+         (false, false) => &[Crop, Stretch, Actual],
+@@ -76,6 +77,29 @@ pub fn picture_choices(platform: Platform) -> &'static [VideoMode] {
+     }
+ }
+ 
++/// A shelf whose Crop cuts the game's own black border, found from its frames, instead of a fixed overscan (PS1, ADR 0113).
++pub fn crops_border(platform: Platform) -> bool {
++    platform == Platform::Ps1
++}
++
++/// Never cut more than this share of the canvas on a side, so a dark scene cannot zoom the picture in.
++pub const BORDER_CUT_MAX: f32 = 0.25;
++
++/// The source rect of a Crop that cuts the game's own black border: the content box seen so far on the canvas, each
++/// side held within `BORDER_CUT_MAX` of the edge. None until a frame showed content, so Crop draws as Stretch.
++pub fn border_source(border: Option<[u32; 4]>, (cw, ch): (u32, u32)) -> Option<[f32; 4]> {
++    let [x0, y0, x1, y1] = border?;
++    if cw == 0 || ch == 0 || x1 <= x0 || y1 <= y0 {
++        return None;
++    }
++    let (w, h) = (cw as f32, ch as f32);
++    let left = (x0 as f32 / w).min(BORDER_CUT_MAX);
++    let top = (y0 as f32 / h).min(BORDER_CUT_MAX);
++    let right = (x1 as f32 / w).max(1.0 - BORDER_CUT_MAX);
++    let bottom = (y1 as f32 / h).max(1.0 - BORDER_CUT_MAX);
++    Some([left, top, right - left, bottom - top])
++}
++
+ pub fn offers_four_three(platform: Platform) -> bool {
+     match platform {
+         Platform::Nes
+@@ -144,7 +168,8 @@ impl VideoMode {
+     }
+ 
+     pub fn stretched(self, platform: Platform) -> VideoMode {
+-        let crops = picture_choices(platform).contains(&VideoMode::Crop);
++        // L1 keeps its old walk on a shelf that crops the game's own border (PS1): Crop is a Picture choice there.
++        let crops = platform.overscan() != (0, 0);
+         let four_three = offers_four_three(platform);
+         match self {
+             VideoMode::Crop => VideoMode::Stretch,
+diff --git a/crates/slot/src/session.rs b/crates/slot/src/session.rs
+index 99e1cff..929dc2b 100644
+--- a/crates/slot/src/session.rs
++++ b/crates/slot/src/session.rs
+@@ -371,6 +371,7 @@ impl Session {
+         if let Some(emu) = &self.emu {
+             emu.set_volume(self.app.output_volume());
+             self.app.set_frame_width(emu.frame_width());
++            self.app.set_picture_border(emu.picture_border());
+             if let Some(code) = self.app.atari_pad_code() {
+                 emu.set_ws_pad(code);
+             }
+diff --git a/crates/slot/tests/crop_overscan.rs b/crates/slot/tests/crop_overscan.rs
+index a837858..62a73cb 100644
+--- a/crates/slot/tests/crop_overscan.rs
++++ b/crates/slot/tests/crop_overscan.rs
+@@ -73,7 +73,7 @@ fn only_nes_and_snes_offer_crop_and_it_comes_first() {
+             Platform::Nes | Platform::Snes | Platform::Fds | Platform::Sgx | Platform::Pcecd => {
+                 &[Crop, Stretch, Actual, FourThree]
+             }
+-            Platform::Tg16 => &[Crop, Stretch, Actual],
++            Platform::Tg16 | Platform::Ps1 => &[Crop, Stretch, Actual],
+             Platform::Sms
+             | Platform::Md
+             | Platform::SegaCd
+@@ -89,7 +89,6 @@ fn only_nes_and_snes_offer_crop_and_it_comes_first() {
+             | Platform::Gb
+             | Platform::Gbc
+             | Platform::Gg
+-            | Platform::Ps1
+             | Platform::Ws
+             | Platform::Lynx
+             | Platform::Ngp
+diff --git a/crates/slot/tests/ps1_canvas.rs b/crates/slot/tests/ps1_canvas.rs
+index 0ad72fd..3bbf885 100644
+--- a/crates/slot/tests/ps1_canvas.rs
++++ b/crates/slot/tests/ps1_canvas.rs
+@@ -157,3 +157,21 @@ fn a_ps1_polaroid_keeps_the_whole_four_by_three_picture() {
+         assert_eq!(px(226, y), [0, 0, 0], "row {y}");
+     }
+ }
++
++#[test]
++fn the_ps1_core_finds_the_lit_part_of_its_canvas_and_forgets_it_on_a_reset() {
++    let _g = core_lock();
++    let Some(dylib) = pcsx_rearmed() else {
++        return;
++    };
++    let d = common::tmp_root_with_real_carts(&[]);
++    let cue = disc_in_mode(&d.path().join("Games/PS1"), "Mode", MODE_512);
++    let mut core = opened(dylib, d.path());
++    core.load(&cue).expect("pcsx refused the generated disc");
++    for _ in 0..60 {
++        core.run_frame(ButtonMask::default());
++    }
++    assert_eq!(core.picture_border(), Some([0, 0, 320 * 640 / 512, 480]));
++    core.reset_picture_border();
++    assert_eq!(core.picture_border(), None);
++}
+diff --git a/crates/slot/tests/ps1_crop.rs b/crates/slot/tests/ps1_crop.rs
+new file mode 100644
+index 0000000..531743d
+--- /dev/null
++++ b/crates/slot/tests/ps1_crop.rs
+@@ -0,0 +1,376 @@
++mod common;
++
++use std::path::{Path, PathBuf};
++use std::time::{Duration, Instant};
++
++use slot::app::Phase;
++use slot::audio::{AudioSink, StubSink};
++use slot::emu::{EmuHandle, Speed};
++use slot::persist::Snapshot;
++use slot::platform_video::{
++    border_source, default_video_mode, picture_choices, system_picture, video_mode_for,
++    write_system_picture, PICTURE_FILE,
++};
++use slot::session::Session;
++use slot::video_mode::{write_video_mode, VideoMode, VIDEO_MODE_FILE};
++use slot_gfx::WHOLE_TEXTURE;
++use slot_input::{Btn, RawEvent};
++use slot_retro::{
++    content_box, AvInfo, ButtonMask, CoreError, DiscEvent, MockCore, PictureBorder, RetroCore,
++};
++use slot_store::Platform;
++use tempfile::TempDir;
++
++use VideoMode::{Actual, Crop, Stretch};
++
++const CANVAS: (u32, u32) = (640, 480);
++const STEM: &str = "Spyro";
++
++/// A 640x480 BGRX frame, grey everywhere but the rows `top` and the rows `bottom` at the bottom edge, which are black.
++fn bordered(top: u32, bottom: u32) -> Vec<u8> {
++    let mut video = vec![0u8; 640 * 480 * 4];
++    for y in top..480 - bottom {
++        for px in video[(y * 640 * 4) as usize..((y + 1) * 640 * 4) as usize].chunks_exact_mut(4) {
++            px.copy_from_slice(&[0x80, 0x80, 0x80, 0]);
++        }
++    }
++    video
++}
++
++fn lone_corner() -> Vec<u8> {
++    let mut video = vec![0u8; 640 * 480 * 4];
++    video[..4].copy_from_slice(&[0xff, 0xff, 0xff, 0]);
++    video
++}
++
++fn close(a: [f32; 4], b: [f32; 4]) -> bool {
++    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4)
++}
++
++/// Feeds `frames` filled frames to the detector, as the canvas fill does.
++fn watched(border: &mut PictureBorder, video: &[u8], frames: u32) {
++    for _ in 0..frames {
++        border.observe(video, CANVAS);
++    }
++}
++
++fn playing_in(mode: VideoMode) -> (TempDir, Session) {
++    let root = common::tmp_root_with_real_carts(&[]);
++    let disc = root.path().join(format!("Games/PS1/{STEM}.chd"));
++    std::fs::write(disc, [0u8; 16]).expect("write disc");
++    write_system_picture(root.path(), Platform::Ps1, mode).expect("write picture.txt");
++    common::clocked(root.path());
++    let mut session = Session::boot(root.path().to_path_buf());
++    session.feed([RawEvent::Down(Btn::A)], 16);
++    session.feed([RawEvent::Up(Btn::A)], 32);
++    let deadline = Instant::now() + Duration::from_secs(10);
++    while !matches!(session.app().phase(), Phase::Playing { .. }) {
++        assert!(Instant::now() < deadline, "the disc never seated");
++        session.update(1.0 / 60.0);
++        std::thread::sleep(Duration::from_millis(1));
++    }
++    (root, session)
++}
++
++#[test]
++fn the_playstation_picture_offers_crop_stretch_and_actual_and_still_starts_actual() {
++    assert_eq!(picture_choices(Platform::Ps1), [Crop, Stretch, Actual]);
++    assert_eq!(default_video_mode(Platform::Ps1), Actual);
++    assert_eq!(
++        Platform::Ps1.overscan(),
++        (0, 0),
++        "PS1 gained a fixed overscan"
++    );
++}
++
++#[test]
++fn the_detector_finds_the_black_border_on_the_thirtieth_frame() {
++    let video = bordered(48, 32);
++    assert_eq!(content_box(&video, CANVAS), Some([0, 48, 640, 448]));
++    let mut border = PictureBorder::default();
++    watched(&mut border, &video, PictureBorder::EVERY - 1);
++    assert_eq!(border.rect(), None, "scanned before the thirtieth frame");
++    watched(&mut border, &video, 1);
++    assert_eq!(border.rect(), Some([0, 48, 640, 448]));
++}
++
++#[test]
++fn a_dark_frame_never_shrinks_the_box_and_a_reset_clears_it() {
++    let mut border = PictureBorder::default();
++    watched(&mut border, &bordered(48, 32), PictureBorder::EVERY);
++    watched(
++        &mut border,
++        &vec![0u8; 640 * 480 * 4],
++        PictureBorder::EVERY * 3,
++    );
++    assert_eq!(
++        border.rect(),
++        Some([0, 48, 640, 448]),
++        "a black frame moved the box"
++    );
++    watched(&mut border, &bordered(96, 96), PictureBorder::EVERY);
++    assert_eq!(
++        border.rect(),
++        Some([0, 48, 640, 448]),
++        "a smaller box shrank the union"
++    );
++    watched(&mut border, &bordered(8, 32), PictureBorder::EVERY);
++    assert_eq!(
++        border.rect(),
++        Some([0, 8, 640, 448]),
++        "a taller box did not grow it"
++    );
++    border.reset();
++    assert_eq!(border.rect(), None);
++}
++
++#[test]
++fn crop_never_cuts_more_than_a_quarter_of_a_side() {
++    let mut border = PictureBorder::default();
++    watched(&mut border, &lone_corner(), PictureBorder::EVERY);
++    assert_eq!(border.rect(), Some([0, 0, 1, 1]));
++    assert!(close(
++        border_source(border.rect(), CANVAS).expect("a box"),
++        [0.0, 0.0, 0.75, 0.75]
++    ));
++    assert_eq!(border_source(None, CANVAS), None);
++}
++
++#[test]
++fn crop_on_a_playing_disc_shows_only_the_games_content() {
++    let (_root, mut session) = playing_in(Crop);
++    let before = session.app().source_rect();
++    assert_eq!(
++        before, WHOLE_TEXTURE,
++        "Crop with no box drew unlike Stretch"
++    );
++    session
++        .app_mut()
++        .set_picture_border(content_box(&bordered(48, 32), CANVAS));
++    let cut = session.app().source_rect();
++    assert!(
++        close(cut, [0.0, 48.0 / 480.0, 1.0, 400.0 / 480.0]),
++        "Crop showed {cut:?}"
++    );
++}
++
++#[test]
++fn stretch_and_actual_ignore_the_box() {
++    for (mode, want) in [(Stretch, Some(WHOLE_TEXTURE)), (Actual, None)] {
++        let (_root, mut session) = playing_in(mode);
++        let before = session.app().source_rect();
++        if let Some(want) = want {
++            assert_eq!(before, want, "{mode:?}");
++        }
++        session
++            .app_mut()
++            .set_picture_border(content_box(&bordered(48, 32), CANVAS));
++        assert_eq!(
++            session.app().source_rect(),
++            before,
++            "{mode:?} followed the box"
++        );
++    }
++}
++
++#[test]
++fn crop_round_trips_through_picture_txt_and_video_mode_txt() {
++    let root = common::tmp_root_with_real_carts(&[]);
++    write_system_picture(root.path(), Platform::Ps1, Crop).expect("write picture.txt");
++    assert_eq!(
++        std::fs::read_to_string(root.path().join(PICTURE_FILE)).expect("picture.txt"),
++        "ps1 = crop\n"
++    );
++    assert_eq!(system_picture(root.path(), Platform::Ps1), Crop);
++    assert_eq!(video_mode_for(root.path(), STEM, Platform::Ps1), Crop);
++    write_video_mode(root.path(), STEM, Stretch).expect("write video_mode.txt");
++    assert_eq!(video_mode_for(root.path(), STEM, Platform::Ps1), Stretch);
++    write_video_mode(root.path(), STEM, Crop).expect("write video_mode.txt");
++    assert!(std::fs::read_to_string(root.path().join(VIDEO_MODE_FILE))
++        .expect("video_mode.txt")
++        .contains("= crop"));
++    assert_eq!(video_mode_for(root.path(), STEM, Platform::Ps1), Crop);
++}
++
++/// A core that tracks its content box like the PS1 core: a whole lit picture until a reset, a picture with a 48 px top
++/// and 32 px bottom border after one, and black once `lit` frames have run (a scene that went dark).
++struct Scenes {
++    mock: MockCore,
++    border: PictureBorder,
++    pictures: [Vec<u8>; 3],
++    bordered: bool,
++    lit: u32,
++    discs: u32,
++    event: Option<DiscEvent>,
++}
++
++impl Scenes {
++    fn new(lit: u32, discs: u32) -> Scenes {
++        Scenes {
++            mock: MockCore::new(),
++            border: PictureBorder::default(),
++            pictures: [bordered(0, 0), bordered(48, 32), vec![0u8; 640 * 480 * 4]],
++            bordered: false,
++            lit,
++            discs,
++            event: None,
++        }
++    }
++}
++
++impl RetroCore for Scenes {
++    fn load(&mut self, rom: &Path) -> Result<(), CoreError> {
++        self.mock.load(rom)
++    }
++    fn run_frame(&mut self, input: ButtonMask) {
++        self.mock.run_frame(input);
++        let picture = match (self.lit, self.bordered) {
++            (0, _) => &self.pictures[2],
++            (_, false) => &self.pictures[0],
++            (_, true) => &self.pictures[1],
++        };
++        self.lit = self.lit.saturating_sub(1);
++        self.border.observe(picture, CANVAS);
++    }
++    fn reset(&mut self) {
++        self.mock.reset();
++        self.bordered = true;
++        self.lit = u32::MAX;
++    }
++    fn video_xrgb8888(&self) -> &[u8] {
++        self.mock.video_xrgb8888()
++    }
++    fn take_audio(&mut self) -> Vec<i16> {
++        self.mock.take_audio()
++    }
++    fn serialize(&mut self) -> Result<Vec<u8>, CoreError> {
++        self.mock.serialize()
++    }
++    fn unserialize(&mut self, data: &[u8]) -> Result<(), CoreError> {
++        self.mock.unserialize(data)
++    }
++    fn save_ram(&self) -> Option<Vec<u8>> {
++        self.mock.save_ram()
++    }
++    fn load_save_ram(&mut self, data: &[u8]) -> Result<(), CoreError> {
++        self.mock.load_save_ram(data)
++    }
++    fn av_info(&self) -> AvInfo {
++        self.mock.av_info()
++    }
++    fn picture_border(&self) -> Option<[u32; 4]> {
++        self.border.rect()
++    }
++    fn reset_picture_border(&mut self) {
++        self.border.reset();
++    }
++    fn next_disc(&mut self) {
++        if self.discs > 1 {
++            self.event = Some(DiscEvent::Swapped(1));
++        }
++    }
++    fn take_disc_event(&mut self) -> Option<DiscEvent> {
++        self.event.take()
++    }
++}
++
++const WHOLE: Option<[u32; 4]> = Some([0, 0, 640, 480]);
++const BORDERED: Option<[u32; 4]> = Some([0, 48, 640, 448]);
++
++fn wait_for(what: &str, cond: impl Fn() -> bool) {
++    let deadline = Instant::now() + Duration::from_secs(5);
++    while !cond() {
++        assert!(Instant::now() < deadline, "timed out waiting for {what}");
++        std::thread::sleep(Duration::from_millis(2));
++    }
++}
++
++/// A running emulator on `Scenes` whose box covers the whole canvas, then paused: from here no frame runs.
++fn paused_with_a_whole_box(lit: u32, discs: u32) -> (EmuHandle, StubSink) {
++    let mut sink = StubSink::draining();
++    sink.open(32_768).expect("the stub refused to open");
++    let emu = EmuHandle::spawn(
++        Box::new(Scenes::new(lit, discs)),
++        PathBuf::from("scenes"),
++        sink.ring(),
++        None,
++        None,
++    );
++    emu.set_speed(Speed::Normal);
++    wait_for("the whole box", || emu.picture_border() == WHOLE);
++    emu.set_speed(Speed::Paused);
++    wait_for("the pause", || emu.observed_speed() == Speed::Paused);
++    (emu, sink)
++}
++
++fn played(emu: &EmuHandle, frames: u64) {
++    emu.set_speed(Speed::Normal);
++    let until = emu.published_count() + frames;
++    wait_for("the frames", || emu.published_count() >= until);
++}
++
++#[test]
++fn a_reset_forgets_the_box_so_a_bordered_scene_after_it_is_cut() {
++    let (emu, _sink) = paused_with_a_whole_box(u32::MAX, 1);
++    let (cuts, frames) = (emu.cuts(), emu.published_count());
++    emu.snapshot().reset();
++    wait_for("the reset", || emu.cuts() > cuts);
++    assert_eq!(emu.published_count(), frames, "the pause ran a frame");
++    assert_eq!(emu.picture_border(), None, "the reset kept the old box");
++    played(&emu, u64::from(PictureBorder::EVERY) * 2);
++    assert_eq!(emu.picture_border(), BORDERED);
++}
++
++#[test]
++fn a_loaded_state_unpublishes_the_box_before_the_next_frame() {
++    let (emu, _sink) = paused_with_a_whole_box(u32::MAX, 1);
++    let snapshot = emu.snapshot();
++    let state = snapshot.state().expect("a state");
++    let (cuts, frames) = (emu.cuts(), emu.published_count());
++    snapshot.load(state);
++    wait_for("the load", || emu.cuts() > cuts);
++    assert_eq!(emu.published_count(), frames, "the pause ran a frame");
++    assert_eq!(
++        emu.picture_border(),
++        None,
++        "the paused game kept the old box"
++    );
++}
++
++#[test]
++fn a_refused_state_keeps_the_box() {
++    let (emu, _sink) = paused_with_a_whole_box(PictureBorder::EVERY, 1);
++    let cuts = emu.cuts();
++    emu.snapshot().load(b"not a state".to_vec());
++    wait_for("the refused load", || emu.cuts() > cuts);
++    played(&emu, u64::from(PictureBorder::EVERY) * 2);
++    assert_eq!(emu.picture_border(), WHOLE, "a refused load reset the box");
++}
++
++#[test]
++fn another_disc_unpublishes_the_box_and_a_one_disc_game_keeps_it() {
++    let (emu, _sink) = paused_with_a_whole_box(u32::MAX, 2);
++    emu.next_disc();
++    wait_for("the disc event", || emu.take_disc_event().is_some());
++    assert_eq!(
++        emu.picture_border(),
++        None,
++        "the paused game kept the old box"
++    );
++
++    let (emu, _sink) = paused_with_a_whole_box(PictureBorder::EVERY, 1);
++    emu.next_disc();
++    // A state request is answered after the disc command, so the disc command has run once it returns.
++    assert!(emu.snapshot().state().is_some());
++    assert_eq!(
++        emu.picture_border(),
++        WHOLE,
++        "a no-op disc change cleared the box"
++    );
++    played(&emu, u64::from(PictureBorder::EVERY) * 2);
++    assert_eq!(
++        emu.picture_border(),
++        WHOLE,
++        "a no-op disc change reset the box"
++    );
++}
+diff --git a/crates/slot/tests/ps1_input.rs b/crates/slot/tests/ps1_input.rs
+index 1c15161..d02207d 100644
+--- a/crates/slot/tests/ps1_input.rs
++++ b/crates/slot/tests/ps1_input.rs
+@@ -11,7 +11,7 @@ use slot::app::Phase;
+ use slot::input::Pad;
+ use slot::session::Session;
+ use slot::video_mode::VideoMode;
+-use slot_input::{Action, Btn, RawEvent};
++use slot_input::{Action, Btn, Millis, RawEvent};
+ use slot_retro::{ButtonMask, TurboMode};
+ use slot_store::{console_factory, Platform};
+ 
+@@ -115,11 +115,20 @@ fn select_y_flips_the_ps1_picture_and_never_reaches_the_game() {
+         return;
+     };
+     assert!(session.app().source_rect()[0] < 0.0, "Actual has its bars");
+-    session.feed([RawEvent::Down(Btn::Select)], 5000);
+-    session.feed([RawEvent::Down(Btn::Y)], 5016);
+-    assert_eq!(input_of(&session), 0);
+-    session.feed([RawEvent::Up(Btn::Y)], 5100);
+-    session.feed([RawEvent::Up(Btn::Select)], 5116);
++    let select_y = |session: &mut Session, at: Millis| {
++        session.feed([RawEvent::Down(Btn::Select)], at);
++        session.feed([RawEvent::Down(Btn::Y)], at + 16);
++        assert_eq!(input_of(session), 0);
++        session.feed([RawEvent::Up(Btn::Y)], at + 100);
++        session.feed([RawEvent::Up(Btn::Select)], at + 116);
++    };
++    select_y(&mut session, 5000);
++    assert!(session.app().source_rect()[0] >= 0.0, "Crop kept the bars");
++    assert_eq!(
++        slot::platform_video::video_mode_for(root.path(), STEM, Platform::Ps1),
++        VideoMode::Crop
++    );
++    select_y(&mut session, 6000);
+     assert_eq!(session.app().source_rect(), slot_gfx::WHOLE_TEXTURE);
+     assert_eq!(
+         slot::platform_video::video_mode_for(root.path(), STEM, Platform::Ps1),
+diff --git a/crates/slot/tests/ps1_screen.rs b/crates/slot/tests/ps1_screen.rs
+index f8e6ddc..680c6d3 100644
+--- a/crates/slot/tests/ps1_screen.rs
++++ b/crates/slot/tests/ps1_screen.rs
+@@ -68,11 +68,11 @@ fn the_playstation_row_shows_only_on_a_card_with_playstation_games() {
+ }
+ 
+ #[test]
+-fn the_playstation_picture_starts_actual_and_offers_stretch_but_no_crop() {
++fn the_playstation_picture_starts_actual_and_offers_crop_and_stretch() {
+     assert_eq!(default_video_mode(Platform::Ps1), VideoMode::Actual);
+     assert_eq!(
+         picture_choices(Platform::Ps1),
+-        [VideoMode::Stretch, VideoMode::Actual]
++        [VideoMode::Crop, VideoMode::Stretch, VideoMode::Actual]
+     );
+     let (root, mut app) = card_with_a_disc();
+     open_playstation(&mut app);
+@@ -82,7 +82,12 @@ fn the_playstation_picture_starts_actual_and_offers_stretch_but_no_crop() {
+         app.quick_value(QuickRow::Ps1Picture),
+         Some(QuickValue::Actual)
+     );
+-    for want in [VideoMode::Stretch, VideoMode::Actual, VideoMode::Stretch] {
++    for want in [
++        VideoMode::Crop,
++        VideoMode::Stretch,
++        VideoMode::Actual,
++        VideoMode::Crop,
++    ] {
+         press(&mut app, Btn::Right);
+         app.flush_state();
+         assert_eq!(
+@@ -93,7 +98,7 @@ fn the_playstation_picture_starts_actual_and_offers_stretch_but_no_crop() {
+     }
+     assert_eq!(
+         std::fs::read_to_string(root.path().join(PICTURE_FILE)).expect("picture.txt"),
+-        "ps1 = stretch\n"
++        "ps1 = crop\n"
+     );
+ }
+ 
+diff --git a/crates/slot/tests/snes_select.rs b/crates/slot/tests/snes_select.rs
+index c4f83e0..9280c56 100644
+--- a/crates/slot/tests/snes_select.rs
++++ b/crates/slot/tests/snes_select.rs
+@@ -265,12 +265,10 @@ fn the_picture_toggle_flips_only_on_snes_and_mega_drive() {
+             | Platform::NeoGeo
+             | Platform::Cps1
+             | Platform::Cps2 => (FourThree, Actual, Stretch),
+-            Platform::Ps1
+-            | Platform::Ngp
+-            | Platform::Ws
+-            | Platform::Lynx
+-            | Platform::Vb
+-            | Platform::Pico8 => (Stretch, Actual, Stretch),
++            Platform::Ps1 => (Crop, Actual, Stretch),
++            Platform::Ngp | Platform::Ws | Platform::Lynx | Platform::Vb | Platform::Pico8 => {
++                (Stretch, Actual, Stretch)
++            }
+             Platform::Gba
+             | Platform::Gbav
+             | Platform::Gb
+diff --git a/crates/slot/tests/system_picture.rs b/crates/slot/tests/system_picture.rs
+index d2f596f..864a413 100644
+--- a/crates/slot/tests/system_picture.rs
++++ b/crates/slot/tests/system_picture.rs
+@@ -158,8 +158,8 @@ fn the_picture_row_walks_its_choices_both_ways_and_saves_only_its_own_system() {
+                 &[Stretch, Actual, FourThree, Crop]
+             }
+             Platform::Tg16 => &[Stretch, Actual, Crop],
++            Platform::Ps1 => &[Crop, Stretch, Actual],
+             Platform::Gg
+-            | Platform::Ps1
+             | Platform::Ws
+             | Platform::Lynx
+             | Platform::Ngp

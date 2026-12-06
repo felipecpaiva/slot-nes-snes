@@ -19,8 +19,8 @@ GBA, GB and GBC stay byte-identical to upstream.
 
 There are 26 system shelves beside Recents and Favorites.
 
-The pinned base is slot v1.15.2 (`3449869`, `SLOT_PIN`, ADR 0112).
-Releases are named after it: `v1.15.2-ns.1` is the first on this base (`v1.14.0-ns.3`, `v1.14.0-ns.2`, `v1.14.0-ns.1`, `v1.9.0-ns.1`, `v1.8.0-ns.1` and `main-1b20432-ns.1` came before).
+The pinned base is slot v1.16.0 (`8fbc608`, `SLOT_PIN`, ADR 0113).
+Releases are named after it: `v1.16.0-ns.1` is the first on this base (`v1.15.2-ns.1`, `v1.14.0-ns.3`, `v1.14.0-ns.2`, `v1.14.0-ns.1`, `v1.9.0-ns.1`, `v1.8.0-ns.1` and `main-1b20432-ns.1` came before).
 
 ## Systems
 
@@ -217,8 +217,9 @@ Every system has its own section on the Screen page, and its own rows in the in-
 | Row | Systems | Values |
 |---|---|---|
 | Shader | every new system | Off, Grid, Dot, Sharp, Scanlines, crt-pi, crt-1tap, Line, Pixel (Game Gear adds LCD3x) |
-| Picture | every new system | Crop (NES, Disk System, SNES, TurboGrafx-16, SuperGrafx, PC Engine CD), Stretch, Actual, 4:3 (NES, Disk System, SNES, Master System, Mega Drive, Sega CD, 32X, Neo Geo, Neo Geo CD, CPS1, CPS2, SuperGrafx, PC Engine CD, Atari 2600 and 7800, where it is the default) |
+| Picture | every new system | Crop (NES, Disk System, SNES, TurboGrafx-16, SuperGrafx, PC Engine CD; on PlayStation it cuts the black border the game draws itself, found from the picture, at most a quarter of a side), Stretch, Actual, 4:3 (NES, Disk System, SNES, Master System, Mega Drive, Sega CD, 32X, Neo Geo, Neo Geo CD, CPS1, CPS2, SuperGrafx, PC Engine CD, Atari 2600 and 7800, where it is the default) |
 | Scale | every new system | SP Screen (today's picture, the default), Integer, Fit. Only the choices that look different on your panel are offered, so a shelf with one hides the row. Saved per system in `Config/retro_scale.txt` (slot's own Scale row, since 1.10, is on the Game Boy shelves) |
+| Frame Blending | every new system | Off (the default), Mix, Ghosting, on the GPU like slot's own row on the Game Boy shelves (since 1.16). Saved per system in `Config/retro_blending.txt` |
 | PAL Speed | NES, SNES, Master System, Mega Drive, Sega CD, 32X, PlayStation, Atari 2600 and 7800 | Native (50 Hz, the default) or Panel (60 Hz, about 20% fast) |
 | Region | Master System | Auto, Japan, USA, Europe |
 | Renderer, Sound Rate | 32X | Accurate, Good, Fast; 44 kHz, 22 kHz |

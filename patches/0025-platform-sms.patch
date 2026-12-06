@@ -6,17 +6,17 @@ Subject: [PATCH] platform-sms
 (cherry picked from commit 181397109e2eb303aea5325d9fb384ec888598fb)
 ---
  crates/slot-store/src/bindings.rs        |  2 +-
- crates/slot-store/src/core.rs            | 33 +++++----
+ crates/slot-store/src/core.rs            | 27 +++++---
  crates/slot-store/src/core_policy.rs     |  9 ++-
  crates/slot-store/src/platform.rs        |  5 ++
- crates/slot-store/src/platform_policy.rs | 27 +++++---
+ crates/slot-store/src/platform_policy.rs | 32 ++++++---
  crates/slot-store/src/scan.rs            |  2 +-
  crates/slot-store/tests/sms_platform.rs  | 82 ++++++++++++++++++++++
- crates/slot-ui/src/cart.rs               |  6 +-
+ crates/slot-ui/src/cart.rs               | 11 ++-
  crates/slot-ui/src/retro_cart.rs         |  4 +-
  crates/slot-ui/src/shell.rs              |  2 +-
  crates/slot-ui/tests/chrome.rs           |  2 +-
- crates/slot/src/app.rs                   | 29 ++++----
+ crates/slot/src/app.rs                   | 45 +++++++-----
  crates/slot/src/core_options_policy.rs   |  3 +-
  crates/slot/src/platform_video.rs        |  2 +-
  crates/slot/src/retro_quick.rs           |  2 +-
@@ -26,7 +26,7 @@ Subject: [PATCH] platform-sms
  crates/slot/tests/sms_emu.rs             | 68 ++++++++++++++++++
  crates/slot/tests/sms_seat.rs            | 87 ++++++++++++++++++++++++
  crates/slot/tests/snes_select.rs         |  9 ++-
- 21 files changed, 357 insertions(+), 53 deletions(-)
+ 21 files changed, 375 insertions(+), 55 deletions(-)
  create mode 100644 crates/slot-store/tests/sms_platform.rs
  create mode 100644 crates/slot/tests/sms_emu.rs
  create mode 100644 crates/slot/tests/sms_seat.rs
@@ -45,7 +45,7 @@ index 90e7b3f..f00f9be 100644
              Platform::Nds => &GameButton::ALL,
          }
 diff --git a/crates/slot-store/src/core.rs b/crates/slot-store/src/core.rs
-index d7df0f7..a4cb350 100644
+index 60e2ee6..cd2bdb2 100644
 --- a/crates/slot-store/src/core.rs
 +++ b/crates/slot-store/src/core.rs
 @@ -82,13 +82,16 @@ impl Core {
@@ -69,17 +69,11 @@ index d7df0f7..a4cb350 100644
              },
              Core::Gambatte => match platform {
                  Platform::Gb | Platform::Gbc => true,
-@@ -96,18 +99,24 @@ impl Core {
-             },
-             Core::Fceumm | Core::Nestopia => match platform {
-                 Platform::Nes => true,
--                Platform::Gba | Platform::Gbav | Platform::Gb | Platform::Gbc | Platform::Snes | Platform::Gg => {
--                    false
--                }
-+                Platform::Gba
-+                | Platform::Gbav | Platform::Gb
-+                | Platform::Gbc
-+                | Platform::Snes
+@@ -101,16 +104,20 @@ impl Core {
+                 | Platform::Gb
+                 | Platform::Gbc
+                 | Platform::Snes
+-                | Platform::Gg => false,
 +                | Platform::Gg
 +                | Platform::Sms => false,
              },
@@ -101,7 +95,7 @@ index d7df0f7..a4cb350 100644
                  Platform::Gba | Platform::Gb | Platform::Gbc | Platform::Nes | Platform::Snes => {
                      false
                  }
-@@ -123,7 +132,7 @@ impl Core {
+@@ -126,7 +133,7 @@ impl Core {
              Platform::Gb | Platform::Gbc => [Core::Mgba, Core::Gambatte],
              Platform::Nes => [Core::Fceumm, Core::Nestopia],
              Platform::Snes => [Core::Snes9x, Core::Snes9x2005Plus],
@@ -111,10 +105,10 @@ index d7df0f7..a4cb350 100644
              Platform::Nds => [Core::Dsperate, Core::Dsperate],
          }
 diff --git a/crates/slot-store/src/core_policy.rs b/crates/slot-store/src/core_policy.rs
-index 7f2f965..697e12b 100644
+index bbfb282..5194866 100644
 --- a/crates/slot-store/src/core_policy.rs
 +++ b/crates/slot-store/src/core_policy.rs
-@@ -41,9 +41,12 @@ impl Core {
+@@ -42,9 +42,12 @@ impl Core {
              Core::Fceumm | Core::Snes9x | Core::Nestopia | Core::Snes9x2005Plus => (360, 240),
              Core::GenesisPlusGx => match platform {
                  Platform::Gg => (240, 160),
@@ -175,7 +169,7 @@ index 9af9788..85dff11 100644
              Platform::Nds => (256, 192),
          }
 diff --git a/crates/slot-store/src/platform_policy.rs b/crates/slot-store/src/platform_policy.rs
-index 2b62776..0f82df1 100644
+index 2b62776..843075f 100644
 --- a/crates/slot-store/src/platform_policy.rs
 +++ b/crates/slot-store/src/platform_policy.rs
 @@ -3,7 +3,7 @@ use crate::platform::Platform;
@@ -187,7 +181,7 @@ index 2b62776..0f82df1 100644
          Platform::Gba,
          Platform::Gbav,
          Platform::Gb,
-@@ -11,11 +11,12 @@ impl Platform {
+@@ -11,11 +11,17 @@ impl Platform {
          Platform::Nes,
          Platform::Snes,
          Platform::Gg,
@@ -197,11 +191,16 @@ index 2b62776..0f82df1 100644
      pub fn has_gb_palettes(self) -> bool {
          match self {
 -            Platform::Gba | Platform::Gbav | Platform::Nes | Platform::Snes | Platform::Gg => false,
-+            Platform::Gba | Platform::Gbav | Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms => false,
++            Platform::Gba
++            | Platform::Gbav
++            | Platform::Nes
++            | Platform::Snes
++            | Platform::Gg
++            | Platform::Sms => false,
              Platform::Gb | Platform::Gbc => true,
          }
      }
-@@ -23,21 +24,31 @@ impl Platform {
+@@ -23,21 +29,31 @@ impl Platform {
      pub fn owns_shoulders(self) -> bool {
          match self {
              Platform::Gba | Platform::GbavSnes => false,
@@ -236,7 +235,7 @@ index 2b62776..0f82df1 100644
          }
      }
  
-@@ -47,14 +58,14 @@ impl Platform {
+@@ -47,14 +63,14 @@ impl Platform {
              Platform::Gb | Platform::Gbc => Some((Core::Mgba, Core::Gambatte)),
              Platform::Nes => Some((Core::Fceumm, Core::Nestopia)),
              Platform::Snes => Some((Core::Snes9x, Core::Snes9x2005Plus)),
@@ -253,7 +252,7 @@ index 2b62776..0f82df1 100644
          }
      }
  
-@@ -62,7 +73,7 @@ impl Platform {
+@@ -62,7 +78,7 @@ impl Platform {
          match self {
              Platform::Gba => &Shader::GBA,
              Platform::Gb | Platform::Gbc => &Shader::GB,
@@ -263,10 +262,10 @@ index 2b62776..0f82df1 100644
      }
  }
 diff --git a/crates/slot-store/src/scan.rs b/crates/slot-store/src/scan.rs
-index 3c9556d..1b3c812 100644
+index dac25ec..326fe0e 100644
 --- a/crates/slot-store/src/scan.rs
 +++ b/crates/slot-store/src/scan.rs
-@@ -30,7 +30,7 @@ impl Cart {
+@@ -31,7 +31,7 @@ impl Cart {
                      self.title = title;
                  }
              }
@@ -364,19 +363,24 @@ index 0000000..866d55d
 +    assert_eq!(read_slot_state(d.path()), s);
 +}
 diff --git a/crates/slot-ui/src/cart.rs b/crates/slot-ui/src/cart.rs
-index 60bfbb4..7aa0f4a 100644
+index d4e6e49..a5f6506 100644
 --- a/crates/slot-ui/src/cart.rs
 +++ b/crates/slot-ui/src/cart.rs
-@@ -131,7 +131,7 @@ pub fn shelf_shape(cart: &Cart) -> (Option<GbShell>, bool) {
+@@ -132,7 +132,12 @@ pub fn shelf_shape(cart: &Cart) -> (Option<GbShell>, bool) {
  
  pub fn gb_shell_of(cart: &Cart) -> Option<GbShell> {
      match cart.platform {
 -        Platform::Gba | Platform::Gbav | Platform::Nes | Platform::Snes | Platform::Gg => None,
-+        Platform::Gba | Platform::Gbav | Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms => None,
++        Platform::Gba
++        | Platform::Gbav
++        | Platform::Nes
++        | Platform::Snes
++        | Platform::Gg
++        | Platform::Sms => None,
          #[cfg(feature = "nds")]
          Platform::Nds => None,
          Platform::Gb | Platform::Gbc => Some(match cart.shell.map(|c| c.outline) {
-@@ -218,7 +218,7 @@ const GB_SEATED_H: u32 = 259;
+@@ -219,7 +224,7 @@ const GB_SEATED_H: u32 = 259;
  
  pub fn seated_box(platform: Platform) -> (u32, u32) {
      match platform {
@@ -385,7 +389,7 @@ index 60bfbb4..7aa0f4a 100644
          Platform::Gbav | Platform::Nes => (SEATED_W, NES_SEATED_H),
          Platform::Snes => (SEATED_W, SNES_SEATED_H),
          #[cfg(feature = "nds")]
-@@ -229,7 +229,7 @@ pub fn seated_box(platform: Platform) -> (u32, u32) {
+@@ -233,7 +238,7 @@ pub fn seated_box(platform: Platform) -> (u32, u32) {
  
  pub fn cart_box(platform: Platform) -> (u32, u32) {
      let s = spec(match platform {
@@ -430,23 +434,23 @@ index 92577b2..5f8e655 100644
  }
  
 diff --git a/crates/slot-ui/tests/chrome.rs b/crates/slot-ui/tests/chrome.rs
-index 9176c72..ef9c116 100644
+index 02200a6..7417821 100644
 --- a/crates/slot-ui/tests/chrome.rs
 +++ b/crates/slot-ui/tests/chrome.rs
-@@ -42,7 +42,7 @@ fn both() -> [(&'static str, Cart); 2] {
- fn label_band(c: &Cart) -> (f32, f32) {
-     let (y, h) = match c.platform {
+@@ -46,7 +46,7 @@ fn label_band(c: &Cart) -> (f32, f32) {
          Platform::Gba | Platform::Gbav => (LABEL_Y as f32, LABEL_H as f32),
+         #[cfg(feature = "nds")]
+         Platform::Nds => (slot_ui::DS_LABEL_Y as f32, slot_ui::DS_LABEL_H as f32),
 -        Platform::Gb | Platform::Gbc | Platform::Nes | Platform::Snes | Platform::Gg => (GB_LABEL_Y as f32, GB_LABEL_H as f32),
 +        Platform::Gb | Platform::Gbc | Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms => (GB_LABEL_Y as f32, GB_LABEL_H as f32),
      };
      let k = seated_box(c.platform).1 as f32 / cart_box(c.platform).1 as f32;
      (y * k, h * k)
 diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
-index 8a0f1a5..bf432aa 100644
+index 9d8db98..f1e3c9c 100644
 --- a/crates/slot/src/app.rs
 +++ b/crates/slot/src/app.rs
-@@ -2768,9 +2768,10 @@ impl App {
+@@ -2914,9 +2914,10 @@ impl App {
              (QuickRow::ColourCorrection, Platform::Gba) => QuickRow::GbaColourCorrection,
              (QuickRow::ColourCorrection, Platform::Gb) => QuickRow::GbColourCorrection,
              (QuickRow::ColourCorrection, Platform::Gbc) => QuickRow::GbcColourCorrection,
@@ -460,38 +464,48 @@ index 8a0f1a5..bf432aa 100644
              (QuickRow::Bezel, Platform::Gb) => QuickRow::GbBezel,
              (QuickRow::Bezel, Platform::Gbc) => QuickRow::GbcBezel,
              (QuickRow::Scale, Platform::Gba) => QuickRow::GbaScale,
-@@ -3195,7 +3196,9 @@ impl App {
+@@ -3383,7 +3384,7 @@ impl App {
                  .unwrap_or_default();
          }
          match platform {
 -            Platform::Nes | Platform::Snes | Platform::Gg => Vec::new(),
-+            Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms => {
-+                Vec::new()
-+            }
++            Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms => Vec::new(),
              _ if platform.hardware() == Platform::Gba && !self.framed_panel() => Vec::new(),
              _ => self
                  .root()
-@@ -3224,7 +3227,7 @@ impl App {
+@@ -3412,9 +3413,12 @@ impl App {
  
      fn bezel_pick(&mut self, platform: Platform) -> &mut BezelPick {
          match platform {
 -            Platform::Gba | Platform::Gbav | Platform::Nes | Platform::Snes | Platform::Gg => {
-+            Platform::Gba | Platform::Gbav | Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms => {
-                 &mut self.state.bezel_gba
-             }
+-                &mut self.state.bezel_gba
+-            }
++            Platform::Gba
++            | Platform::Gbav
++            | Platform::Nes
++            | Platform::Snes
++            | Platform::Gg
++            | Platform::Sms => &mut self.state.bezel_gba,
              #[cfg(feature = "nds")]
-@@ -3236,7 +3239,9 @@ impl App {
+             Platform::Nds => &mut self.state.bezel_gba,
+             Platform::Gb => &mut self.state.bezel_gb,
+@@ -3424,9 +3428,12 @@ impl App {
  
      pub fn resolved_bezel(&self, platform: Platform) -> BezelPick {
          let pick = match platform {
--            Platform::Gba | Platform::Gbav | Platform::Nes | Platform::Snes | Platform::Gg => &self.state.bezel_gba,
-+            Platform::Gba | Platform::Gbav | Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms => {
-+                &self.state.bezel_gba
-+            }
+-            Platform::Gba | Platform::Gbav | Platform::Nes | Platform::Snes | Platform::Gg => {
+-                &self.state.bezel_gba
+-            }
++            Platform::Gba
++            | Platform::Gbav
++            | Platform::Nes
++            | Platform::Snes
++            | Platform::Gg
++            | Platform::Sms => &self.state.bezel_gba,
              #[cfg(feature = "nds")]
              Platform::Nds => &self.state.bezel_gba,
              Platform::Gb => &self.state.bezel_gb,
-@@ -4790,7 +4795,7 @@ impl App {
+@@ -5078,7 +5085,7 @@ impl App {
              Platform::Gbc => self.state.shader_gbc,
              Platform::Nes => self.state.shader_nes,
              Platform::Snes => self.state.shader_snes,
@@ -500,7 +514,7 @@ index 8a0f1a5..bf432aa 100644
          }
      }
  
-@@ -4822,7 +4827,7 @@ impl App {
+@@ -5110,7 +5117,7 @@ impl App {
              Platform::Nds => false,
              Platform::Gb => self.state.colour_correction_gb,
              Platform::Gbc => self.state.colour_correction_gbc,
@@ -509,7 +523,7 @@ index 8a0f1a5..bf432aa 100644
          }
      }
  
-@@ -6018,7 +6023,7 @@ impl App {
+@@ -7153,7 +7160,7 @@ impl App {
              Platform::Gbc => (&mut self.state.shader_gbc, &Shader::GB[..]),
              Platform::Nes => (&mut self.state.shader_nes, &Shader::RETRO[..]),
              Platform::Snes => (&mut self.state.shader_snes, &Shader::RETRO[..]),
@@ -518,7 +532,7 @@ index 8a0f1a5..bf432aa 100644
          };
          *shader = shader.step(choices, right);
          let said = match *shader {
-@@ -6075,7 +6080,7 @@ impl App {
+@@ -7210,7 +7217,7 @@ impl App {
                  Platform::Nds => QuickRow::GbaColourCorrection,
                  Platform::Gb => QuickRow::GbColourCorrection,
                  Platform::Gbc => QuickRow::GbcColourCorrection,
@@ -527,21 +541,27 @@ index 8a0f1a5..bf432aa 100644
              };
              self.change_setting(row, true);
              let said = match self.colour_correction() {
-@@ -6598,7 +6603,7 @@ impl App {
-         }
-         let lit = match self.playing_platform() {
-             Platform::Gb => [0x9b, 0xa5, 0x82],
--            Platform::Gba | Platform::Gbav | Platform::Gbc | Platform::Nes | Platform::Snes | Platform::Gg => {
-+            Platform::Gba | Platform::Gbav | Platform::Gbc | Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms => {
-                 [0xe6, 0xe4, 0xda]
-             }
+@@ -7759,7 +7766,8 @@ impl App {
+             | Platform::Gbc
+             | Platform::Nes
+             | Platform::Snes
+-            | Platform::Gg => [0xe6, 0xe4, 0xda],
++            | Platform::Gg
++            | Platform::Sms => [0xe6, 0xe4, 0xda],
          };
-@@ -14300,7 +14305,7 @@ pub fn overlay_slot(platform: Platform) -> usize {
+         let k = (self.blank_s / BLANK_WARM_S).min(1.0);
+         let level = BLANK_DIM + (1.0 - BLANK_DIM) * (1.0 - (1.0 - k) * (1.0 - k));
+@@ -16427,7 +16435,12 @@ pub fn overlay_slot(platform: Platform) -> usize {
  
  fn bezel_slot(platform: Platform) -> usize {
      match platform {
 -        Platform::Gba | Platform::Gbav | Platform::Nes | Platform::Snes | Platform::Gg => 0,
-+        Platform::Gba | Platform::Gbav | Platform::Nes | Platform::Snes | Platform::Gg | Platform::Sms => 0,
++        Platform::Gba
++        | Platform::Gbav
++        | Platform::Nes
++        | Platform::Snes
++        | Platform::Gg
++        | Platform::Sms => 0,
          #[cfg(feature = "nds")]
          Platform::Nds => 0,
          Platform::Gb => 1,
@@ -589,10 +609,10 @@ index 8dcfb7d..705c941 100644
              if !framed {
                  hidden.push(QuickRow::Bezel);
 diff --git a/crates/slot/src/root.rs b/crates/slot/src/root.rs
-index c0eecb0..493d2b9 100644
+index c7b9894..7b62519 100644
 --- a/crates/slot/src/root.rs
 +++ b/crates/slot/src/root.rs
-@@ -24,6 +24,7 @@ pub const DIRS: &[&str] = &[
+@@ -26,6 +26,7 @@ pub const DIRS: &[&str] = &[
      "Guides/GB",
      "Guides/GBC",
      "Games/GG",
@@ -600,7 +620,7 @@ index c0eecb0..493d2b9 100644
      "Labels",
      "Labels/GBA",
      "Labels/GBAV",
-@@ -35,6 +36,7 @@ pub const DIRS: &[&str] = &[
+@@ -37,6 +38,7 @@ pub const DIRS: &[&str] = &[
      "Labels/NES",
      "Labels/SNES",
      "Labels/GG",
@@ -608,7 +628,7 @@ index c0eecb0..493d2b9 100644
      "Overlays",
      "Overlays/GBA",
      "Overlays/GB",
-@@ -49,6 +51,7 @@ pub const DIRS: &[&str] = &[
+@@ -51,6 +53,7 @@ pub const DIRS: &[&str] = &[
      "Saves/NES",
      "Saves/SNES",
      "Saves/GG",
@@ -616,7 +636,7 @@ index c0eecb0..493d2b9 100644
      #[cfg(feature = "nds")]
      "Saves/NDS",
      "States",
-@@ -59,6 +62,7 @@ pub const DIRS: &[&str] = &[
+@@ -61,6 +64,7 @@ pub const DIRS: &[&str] = &[
      "States/NES",
      "States/SNES",
      "States/GG",

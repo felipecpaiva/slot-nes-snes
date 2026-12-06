@@ -6,7 +6,7 @@ Subject: [PATCH] retro-scale
 ---
  crates/slot-ui/src/quick_menu.rs        | 240 ++++++++++++++++++------
  crates/slot-ui/src/quick_retro.rs       |  97 +++++++---
- crates/slot/src/app.rs                  | 166 ++++++++++++++--
+ crates/slot/src/app.rs                  | 167 +++++++++++++++--
  crates/slot/src/app/retro_scale.rs      |  28 +++
  crates/slot/src/lib.rs                  |   1 +
  crates/slot/src/retro_scale.rs          |  34 ++++
@@ -27,13 +27,13 @@ Subject: [PATCH] retro-scale
  crates/slot/tests/tg16_screen.rs        |   2 +-
  crates/slot/tests/vb_screen.rs          |   9 +-
  crates/slot/tests/wswan_screen.rs       |   2 +-
- 23 files changed, 706 insertions(+), 113 deletions(-)
+ 23 files changed, 707 insertions(+), 113 deletions(-)
  create mode 100644 crates/slot/src/app/retro_scale.rs
  create mode 100644 crates/slot/src/retro_scale.rs
  create mode 100644 crates/slot/tests/retro_scale.rs
 
 diff --git a/crates/slot-ui/src/quick_menu.rs b/crates/slot-ui/src/quick_menu.rs
-index aca4bd1..6055b22 100644
+index 0a2138a..1464d55 100644
 --- a/crates/slot-ui/src/quick_menu.rs
 +++ b/crates/slot-ui/src/quick_menu.rs
 @@ -242,6 +242,29 @@ pub enum QuickRow {
@@ -66,7 +66,7 @@ index aca4bd1..6055b22 100644
      GbaOverlay,
      GbOverlay,
      GbcOverlay,
-@@ -249,7 +272,7 @@ pub enum QuickRow {
+@@ -251,7 +274,7 @@ pub enum QuickRow {
  }
  
  impl QuickRow {
@@ -75,7 +75,7 @@ index aca4bd1..6055b22 100644
          QuickRow::FastForward,
          QuickRow::FastForwardSound,
          QuickRow::Screen,
-@@ -483,6 +506,29 @@ impl QuickRow {
+@@ -485,6 +508,29 @@ impl QuickRow {
          QuickRow::NeocdBios,
          QuickRow::GameL2,
          QuickRow::GameR2,
@@ -105,7 +105,7 @@ index aca4bd1..6055b22 100644
          QuickRow::GbaOverlay,
          QuickRow::GbOverlay,
          QuickRow::GbcOverlay,
-@@ -845,67 +891,98 @@ impl QuickRow {
+@@ -850,67 +896,98 @@ impl QuickRow {
              | QuickRow::Scale
              | QuickRow::Stretch
              | QuickRow::Blending => &QuickRow::PLAY_SCREEN,
@@ -230,7 +230,7 @@ index aca4bd1..6055b22 100644
              _ => &QuickRow::MAIN,
          }
      }
-@@ -928,73 +1005,100 @@ impl QuickRow {
+@@ -934,73 +1011,100 @@ impl QuickRow {
              QuickRow::WifiPower => Some(QuickRow::Wifi),
              QuickRow::ControlsShelf => Some(QuickRow::Controls),
              QuickRow::ShelfPrev => Some(QuickRow::ControlsShelf),
@@ -357,7 +357,7 @@ index aca4bd1..6055b22 100644
              QuickRow::CollPrev => Some(QuickRow::ControlsCollections),
              QuickRow::ControlsCollections => Some(QuickRow::Controls),
              _ => None,
-@@ -1201,9 +1305,33 @@ impl QuickRow {
+@@ -1210,9 +1314,33 @@ impl QuickRow {
              QuickRow::ScreenGb => "Game Boy",
              QuickRow::GbBezel => "Bezel",
              QuickRow::GbcBezel => "Bezel",
@@ -570,18 +570,18 @@ index a6f5b9d..a8ba869 100644
  }
  
 diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
-index ca66c98..88d4866 100644
+index 6ce3e52..4019df7 100644
 --- a/crates/slot/src/app.rs
 +++ b/crates/slot/src/app.rs
-@@ -7,6 +7,7 @@ mod neocd_bios;
+@@ -6,6 +6,7 @@ mod lynx_bios;
+ mod neocd_bios;
  mod pcecd_bios;
  mod ps1_discs;
- mod segacd_bios;
 +mod retro_scale;
+ mod segacd_bios;
  mod shelf_order;
  mod silent_start;
- mod start_guard;
-@@ -871,6 +872,7 @@ pub struct App {
+@@ -966,6 +967,7 @@ pub struct App {
      sms_region: crate::sms_region::Region,
      cpu_mode: crate::cpu_governor::CpuMode,
      shelf_order: crate::shelf_order::ShelfOrder,
@@ -589,7 +589,7 @@ index ca66c98..88d4866 100644
      s32x_speed: crate::s32x_speed::S32xSpeed,
      atari: crate::atari_switches::AtariSwitches,
      vb_screen: crate::vb_screen::VbScreen,
-@@ -1288,6 +1290,7 @@ impl App {
+@@ -1419,6 +1421,7 @@ impl App {
              sms_region: crate::sms_region::Region::Auto,
              cpu_mode: crate::cpu_governor::CpuMode::Performance,
              shelf_order: crate::shelf_order::ShelfOrder::Classic,
@@ -597,7 +597,7 @@ index ca66c98..88d4866 100644
              s32x_speed: crate::s32x_speed::S32xSpeed::default(),
              atari: crate::atari_switches::AtariSwitches::default(),
              vb_screen: crate::vb_screen::VbScreen::default(),
-@@ -1314,6 +1317,7 @@ impl App {
+@@ -1445,6 +1448,7 @@ impl App {
          crate::boot_time::mark("scan");
          let mut app = App::new(carts);
          app.read_shelf_order(root);
@@ -605,7 +605,7 @@ index ca66c98..88d4866 100644
          app.root = Some(root.to_path_buf());
          app.loading = loading;
          app.state = read_slot_state(root);
-@@ -2897,6 +2901,29 @@ impl App {
+@@ -3043,6 +3047,29 @@ impl App {
              (QuickRow::Scale, Platform::Gba) => QuickRow::GbaScale,
              (QuickRow::Scale, Platform::Gb) => QuickRow::GbScale,
              (QuickRow::Scale, Platform::Gbc) => QuickRow::GbcScale,
@@ -635,7 +635,7 @@ index ca66c98..88d4866 100644
              (QuickRow::Stretch, Platform::Gb) => QuickRow::GbStretch,
              (QuickRow::Stretch, Platform::Gbc) => QuickRow::GbcStretch,
              (QuickRow::PlayBrightness, _) => QuickRow::Brightness,
-@@ -2925,6 +2952,29 @@ impl App {
+@@ -3071,6 +3098,29 @@ impl App {
              QuickRow::GbaScale => Some(scale_value(self.resolved_scale(Platform::Gba))),
              QuickRow::GbScale => Some(scale_value(self.resolved_scale(Platform::Gb))),
              QuickRow::GbcScale => Some(scale_value(self.resolved_scale(Platform::Gbc))),
@@ -665,17 +665,18 @@ index ca66c98..88d4866 100644
              QuickRow::GbStretch => Some(stretch_value(self.resolved_stretch(Platform::Gb))),
              QuickRow::GbcStretch => Some(stretch_value(self.resolved_stretch(Platform::Gbc))),
              QuickRow::GbaBlending => Some(blending_value(self.state.blending_gba)),
-@@ -4317,7 +4367,8 @@ impl App {
+@@ -4552,7 +4602,9 @@ impl App {
      }
  
      fn picture_size(&self, platform: Platform, mode: VideoMode) -> (u32, u32) {
 -        crate::platform_video::shown(platform, self.frame_w, mode)
-+        let playing = matches!(self.phase, Phase::Playing { .. }) && self.playing_platform() == platform;
++        let playing =
++            matches!(self.phase, Phase::Playing { .. }) && self.playing_platform() == platform;
 +        crate::platform_video::shown(platform, if playing { self.frame_w } else { 0 }, mode)
      }
  
      fn picture(&self) -> (Sizing, [f32; 4]) {
-@@ -4336,7 +4387,7 @@ impl App {
+@@ -4574,7 +4626,7 @@ impl App {
              Platform::Nds => self.state.scale_gba,
              Platform::Gb => self.state.scale_gb,
              Platform::Gbc => self.state.scale_gbc,
@@ -684,7 +685,7 @@ index ca66c98..88d4866 100644
          }
      }
  
-@@ -4363,7 +4414,7 @@ impl App {
+@@ -4601,7 +4653,7 @@ impl App {
              return slot_gfx::game_layout(self.panel, platform.picture(), sizing);
          }
          let picture = match source == WHOLE_TEXTURE {
@@ -693,20 +694,25 @@ index ca66c98..88d4866 100644
              false => self.picture_size(platform, VideoMode::Actual),
          };
          slot_gfx::game_layout(self.panel, picture, sizing)
-@@ -4376,10 +4427,10 @@ impl App {
-         scale: Scale,
-         stretch: Stretch,
-     ) -> (bool, [i32; 4]) {
--        let (sizing, source) = video_mode::picture_for(platform, self.picture_size(platform, mode), self.core.canvas(platform), mode, scale, stretch);
-+        let (sizing, source) = video_mode::picture_for(platform, self.picture_size(platform, mode), self.canvas_for(platform), mode, scale, stretch);
-         let layout = self.layout_of(platform, sizing, source);
-         let (_, crop) =
--            video_mode::picture_for(platform, self.picture_size(platform, VideoMode::Actual), self.core.canvas(platform),
-+            video_mode::picture_for(platform, self.picture_size(platform, VideoMode::Actual), self.canvas_for(platform),
+@@ -4617,7 +4669,7 @@ impl App {
+         let (sizing, source) = video_mode::picture_for(
+             platform,
+             self.picture_size(platform, mode),
+-            self.core.canvas(platform),
++            self.canvas_for(platform),
+             mode,
+             scale,
+             stretch,
+@@ -4626,7 +4678,7 @@ impl App {
+         let (_, crop) = video_mode::picture_for(
+             platform,
+             self.picture_size(platform, VideoMode::Actual),
+-            self.core.canvas(platform),
++            self.canvas_for(platform),
              VideoMode::Actual,
              Scale::Integer,
              stretch,
-@@ -4407,9 +4458,6 @@ impl App {
+@@ -4654,9 +4706,6 @@ impl App {
      }
  
      pub fn scale_choices(&self, platform: Platform) -> Vec<Scale> {
@@ -716,7 +722,7 @@ index ca66c98..88d4866 100644
          let mut seen = Vec::new();
          let mut choices = Vec::new();
          for &scale in Self::scale_candidates(platform) {
-@@ -4443,9 +4491,6 @@ impl App {
+@@ -4690,9 +4739,6 @@ impl App {
      }
  
      pub fn resolved_scale(&self, platform: Platform) -> Scale {
@@ -726,7 +732,7 @@ index ca66c98..88d4866 100644
          let stored = self.scale_of(platform);
          let shown = self.shown_as(platform, VideoMode::Actual, stored, Stretch::Classic);
          self.scale_choices(platform)
-@@ -4501,7 +4546,7 @@ impl App {
+@@ -4748,7 +4794,7 @@ impl App {
              Platform::Nds => self.state.scale_gba = to,
              Platform::Gb => self.state.scale_gb = to,
              Platform::Gbc => self.state.scale_gbc = to,
@@ -735,7 +741,7 @@ index ca66c98..88d4866 100644
          }
      }
  
-@@ -6044,6 +6089,29 @@ impl App {
+@@ -7195,6 +7241,29 @@ impl App {
              | QuickRow::GbaScale
              | QuickRow::GbScale
              | QuickRow::GbcScale
@@ -765,7 +771,7 @@ index ca66c98..88d4866 100644
              | QuickRow::GbStretch
              | QuickRow::GbcStretch
              | QuickRow::GbaBlending
-@@ -6326,10 +6394,59 @@ impl App {
+@@ -7476,10 +7545,59 @@ impl App {
              self.persist();
              return;
          }
@@ -826,7 +832,7 @@ index ca66c98..88d4866 100644
                  _ => Platform::Gbc,
              };
              self.cycle_scale(platform, right);
-@@ -6619,6 +6736,29 @@ impl App {
+@@ -7766,6 +7884,29 @@ impl App {
              | QuickRow::GbaScale
              | QuickRow::GbScale
              | QuickRow::GbcScale
@@ -891,17 +897,17 @@ index 0000000..8d3d217
 +    }
 +}
 diff --git a/crates/slot/src/lib.rs b/crates/slot/src/lib.rs
-index 0dc06a5..07f0805 100644
+index 9b4bab3..09306dc 100644
 --- a/crates/slot/src/lib.rs
 +++ b/crates/slot/src/lib.rs
-@@ -75,6 +75,7 @@ pub mod print_scene;
+@@ -80,6 +80,7 @@ pub mod print_scene;
  pub mod ps1_load;
  pub mod resample;
  pub mod retro_quick;
 +pub mod retro_scale;
  pub mod rewind;
  pub mod romm;
- pub mod overlay;
+ pub mod root;
 diff --git a/crates/slot/src/retro_scale.rs b/crates/slot/src/retro_scale.rs
 new file mode 100644
 index 0000000..abc3ae0

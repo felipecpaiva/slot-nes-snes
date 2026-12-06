@@ -138,17 +138,17 @@ index 29cf7af..b8f0583 100644
  
  #[cfg(test)]
 diff --git a/crates/slot-retro/src/lib.rs b/crates/slot-retro/src/lib.rs
-index fafadb0..47251ac 100644
+index fafadb0..76e59d0 100644
 --- a/crates/slot-retro/src/lib.rs
 +++ b/crates/slot-retro/src/lib.rs
-@@ -16,6 +16,7 @@ pub mod rtc;
- mod rumble;
+@@ -17,6 +17,7 @@ mod rumble;
  mod turbo_mode;
  
-+pub use core::{AvInfo, ButtonMask, CoreError, DiscEvent, RetroCore, GBA_H, GBA_W};
  pub use core::{mask_for, AvInfo, ButtonMask, CoreError, RetroCore, GBA_H, GBA_W};
++pub use core::{AvInfo, ButtonMask, CoreError, DiscEvent, RetroCore, GBA_H, GBA_W};
  pub use dsperate::{ds_buttons, DsperateCore, DS_H, DS_W};
  pub use ffi::{
+     NETPACKET_BROADCAST, NETPACKET_FLUSH_HINT, NETPACKET_RELIABLE, NETPACKET_UNRELIABLE,
 diff --git a/crates/slot-retro/src/libretro.rs b/crates/slot-retro/src/libretro.rs
 index 61339e7..b4fdb33 100644
 --- a/crates/slot-retro/src/libretro.rs
@@ -483,10 +483,10 @@ index 0000000..65e8e67
 +    }
 +}
 diff --git a/crates/slot-store/src/platform_policy.rs b/crates/slot-store/src/platform_policy.rs
-index 1d8dcf4..4efe6ff 100644
+index daee272..2837c1a 100644
 --- a/crates/slot-store/src/platform_policy.rs
 +++ b/crates/slot-store/src/platform_policy.rs
-@@ -143,4 +143,18 @@ impl Platform {
+@@ -144,4 +144,18 @@ impl Platform {
              | Platform::Md => false,
          }
      }
@@ -556,25 +556,25 @@ index 0000000..e917714
 +    }
 +}
 diff --git a/crates/slot-ui/src/lib.rs b/crates/slot-ui/src/lib.rs
-index 39ae352..17a6a01 100644
+index f73a332..e318478 100644
 --- a/crates/slot-ui/src/lib.rs
 +++ b/crates/slot-ui/src/lib.rs
-@@ -14,6 +14,7 @@ mod cart;
+@@ -15,6 +15,7 @@ mod box_screen;
+ mod cart;
  mod checkbox;
- mod edit_text;
  mod clock;
 +mod disc_toast;
  mod draw;
+ mod edit_text;
  mod footer;
- mod guide;
-@@ -87,6 +88,7 @@ pub use clock::{
+@@ -93,6 +94,7 @@ pub use clock::{
      clock_label, date_time_text, hhmm, time_text, ClockFaceSet, ClockFaces, ClockPicker, ClockRow,
      ClockScreen, Part,
  };
 +pub use disc_toast::DiscToast;
  pub use draw::{Canvas, Draw, TexId, OUT_H, OUT_W};
+ pub use edit_text::{heading_text_face, stack_name_face};
  pub use footer::{
-     draw_corners, draw_footer, draw_kid_icon, draw_wifi_icon, footer_y, Printed, FOOTER_Y, KID_ICON_PX,
 diff --git a/crates/slot-ui/src/quick_retro.rs b/crates/slot-ui/src/quick_retro.rs
 index d0f6c6c..7058551 100644
 --- a/crates/slot-ui/src/quick_retro.rs
@@ -596,10 +596,10 @@ index d0f6c6c..7058551 100644
      }
  }
 diff --git a/crates/slot-ui/src/toast.rs b/crates/slot-ui/src/toast.rs
-index 26daf57..c424bdf 100644
+index ebb628f..6f3f117 100644
 --- a/crates/slot-ui/src/toast.rs
 +++ b/crates/slot-ui/src/toast.rs
-@@ -39,6 +39,7 @@ pub enum Toast {
+@@ -43,6 +43,7 @@ pub enum Toast {
      Palette(GbColors),
      Duplicate(QuickRow),
      Retro(slot_store::RetroShader),
@@ -607,7 +607,7 @@ index 26daf57..c424bdf 100644
  }
  
  impl Toast {
-@@ -90,6 +91,7 @@ impl Toast {
+@@ -98,6 +99,7 @@ impl Toast {
                      + bound_rows().position(|r| r == row).unwrap_or(0)
              }
              Toast::Retro(s) => Toast::all().len() + s.index(),
@@ -615,7 +615,7 @@ index 26daf57..c424bdf 100644
              fixed => Self::FIXED.iter().position(|t| *t == fixed).unwrap_or(0),
          }
      }
-@@ -168,6 +170,7 @@ impl Toast {
+@@ -181,6 +183,7 @@ impl Toast {
              Toast::Palette(p) => p.label(),
              Toast::Duplicate(_) => "",
              Toast::Retro(s) => s.toast(),
@@ -640,13 +640,13 @@ index 0d62155..de32a5e 100644
          assert_eq!(t.index(), i, "{t:?} does not answer to its own place");
      }
 diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
-index 1374cf9..b1c5ff6 100644
+index 39d119a..7291118 100644
 --- a/crates/slot/src/app.rs
 +++ b/crates/slot/src/app.rs
 @@ -1,3 +1,5 @@
 +mod ps1_discs;
 +
- use std::collections::HashMap;
+ use std::collections::{HashMap, HashSet};
  use std::path::{Path, PathBuf};
  use std::sync::Arc;
 diff --git a/crates/slot/src/app/ps1_discs.rs b/crates/slot/src/app/ps1_discs.rs
@@ -689,10 +689,10 @@ index 0000000..3d30d5d
 +    }
 +}
 diff --git a/crates/slot/src/core.rs b/crates/slot/src/core.rs
-index a9f81fe..cc53ad4 100644
+index 69901b3..398f52d 100644
 --- a/crates/slot/src/core.rs
 +++ b/crates/slot/src/core.rs
-@@ -160,6 +160,9 @@ fn open_named(
+@@ -145,6 +145,9 @@ fn open_named(
                  if platform.fills_canvas() {
                      opened.fill_canvas();
                  }
@@ -703,7 +703,7 @@ index a9f81fe..cc53ad4 100644
                      opened.answer_av();
                  }
 diff --git a/crates/slot/src/emu.rs b/crates/slot/src/emu.rs
-index f557255..e0bf678 100644
+index 74d4a70..1730b17 100644
 --- a/crates/slot/src/emu.rs
 +++ b/crates/slot/src/emu.rs
 @@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
@@ -723,7 +723,7 @@ index f557255..e0bf678 100644
  }
  
  struct Shared {
-@@ -120,6 +121,7 @@ struct Shared {
+@@ -121,6 +122,7 @@ struct Shared {
      requested: AtomicBool,
      clock: Mutex<Clock>,
      clocked: Condvar,
@@ -731,7 +731,7 @@ index f557255..e0bf678 100644
  }
  
  #[derive(Default)]
-@@ -202,6 +204,7 @@ impl EmuHandle {
+@@ -229,6 +231,7 @@ impl EmuHandle {
              requested: AtomicBool::new(false),
              clock: Mutex::new(Clock::default()),
              clocked: Condvar::new(),
@@ -739,7 +739,7 @@ index f557255..e0bf678 100644
          });
          let (tx, rx) = channel();
          let worker = Worker {
-@@ -439,6 +442,14 @@ impl EmuHandle {
+@@ -471,6 +474,14 @@ impl EmuHandle {
          request(&self.cmds, &self.shared, Cmd::Load(state));
      }
  
@@ -754,7 +754,7 @@ index f557255..e0bf678 100644
      pub fn snapshot(&self) -> EmuSnapshot {
          EmuSnapshot {
              cmds: self.cmds.clone(),
-@@ -552,6 +563,15 @@ struct Worker {
+@@ -584,6 +595,15 @@ struct Worker {
  }
  
  impl Worker {
@@ -770,7 +770,7 @@ index f557255..e0bf678 100644
      fn for_core(&self, state: Vec<u8>) -> Vec<u8> {
          match self.player {
              Some(_) if !link_state::is_pair(&state) => link_state::pair(&state),
-@@ -607,6 +627,7 @@ impl Worker {
+@@ -639,6 +659,7 @@ impl Worker {
                  eprintln!("slot: resume: {e}");
                  self.shared.resume_refused.store(true, Ordering::Release);
              }
@@ -778,10 +778,10 @@ index f557255..e0bf678 100644
          }
          let av = core.av_info();
          let device_hz = match ring.sample_rate() {
-@@ -1005,6 +1026,11 @@ impl Worker {
-                 if let Err(e) = core.unserialize(&self.for_core(state)) {
+@@ -1042,6 +1063,11 @@ impl Worker {
                      eprintln!("slot: {e}");
                  }
+                 self.shared.cuts.fetch_add(1, Ordering::Relaxed);
 +                self.keep_disc_event(core);
 +            }
 +            Cmd::NextDisc => {
@@ -874,10 +874,10 @@ index 383fea8..988c95e 100644
 +    }
 +}
 diff --git a/crates/slot/src/session.rs b/crates/slot/src/session.rs
-index c6d2b1f..c07cc9d 100644
+index 52361f2..4f7b4d1 100644
 --- a/crates/slot/src/session.rs
 +++ b/crates/slot/src/session.rs
-@@ -304,6 +304,7 @@ impl Session {
+@@ -324,6 +324,7 @@ impl Session {
              Action::RewindStop => self.rewinding = false,
              Action::FfStart if !menu_open => self.fast = true,
              Action::FfStop => self.fast = false,
@@ -885,7 +885,7 @@ index c6d2b1f..c07cc9d 100644
              _ => {}
          }
          let menu = self.overlaid();
-@@ -393,6 +394,9 @@ impl Session {
+@@ -406,6 +407,9 @@ impl Session {
                  self.app.peer_lost();
              }
          }
@@ -895,9 +895,9 @@ index c6d2b1f..c07cc9d 100644
          self.sink.ring().set_awake(self.app.expects_sound());
          if let Some(sfx) = self.app.take_sfx() {
              self.play_sfx(sfx);
-@@ -617,6 +621,13 @@ impl Session {
-                     &root, core, platform, serial, colour, blending, palette, player,
-                 );
+@@ -633,6 +637,13 @@ impl Session {
+                 let palette = crate::core::palette_for(chosen, platform, &rom, player);
+                 let mut opened = open_core(&root, core, platform, serial, colour, palette, player);
                  crate::core::apply_game_boy_player(&mut *opened.core, core, platform, &rom);
 +                crate::ps1_load::offer_remembered_disc(
 +                    opened.core.as_mut(),

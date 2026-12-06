@@ -1,0 +1,1091 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Paiva <42199148+felipecpaiva@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 17:14:50 +0400
+Subject: [PATCH] adapt-to-1-16-0
+
+---
+ crates/slot-store/src/console_controls.rs    | 13 +++++
+ crates/slot-store/src/lib.rs                 |  3 +-
+ crates/slot-store/src/ps1.rs                 |  1 +
+ crates/slot-ui/examples/logo_label.rs        |  1 +
+ crates/slot-ui/src/cart.rs                   |  7 ++-
+ crates/slot-ui/src/quick_menu.rs             |  2 +-
+ crates/slot-ui/tests/arcade_cart.rs          |  1 +
+ crates/slot-ui/tests/atari_cart.rs           |  1 +
+ crates/slot-ui/tests/fds_cart.rs             |  1 +
+ crates/slot-ui/tests/neocd_case.rs           |  1 +
+ crates/slot-ui/tests/nes_clear.rs            |  1 +
+ crates/slot-ui/tests/nes_gb_outline.rs       |  1 +
+ crates/slot-ui/tests/nes_region_shell.rs     |  3 ++
+ crates/slot-ui/tests/nes_shell.rs            |  1 +
+ crates/slot-ui/tests/ngp_cart.rs             |  1 +
+ crates/slot-ui/tests/pcecd_case.rs           |  1 +
+ crates/slot-ui/tests/pico8_cart.rs           |  1 +
+ crates/slot-ui/tests/ps1_case.rs             |  1 +
+ crates/slot-ui/tests/render_nes_region.rs    |  1 +
+ crates/slot-ui/tests/render_nes_shelves.rs   |  1 +
+ crates/slot-ui/tests/retro_bitmap.rs         |  1 +
+ crates/slot-ui/tests/s32x_cart.rs            |  1 +
+ crates/slot-ui/tests/sega_shell.rs           |  1 +
+ crates/slot-ui/tests/segacd_case.rs          |  1 +
+ crates/slot-ui/tests/sgx_card.rs             |  1 +
+ crates/slot-ui/tests/shelf_fast_scroll.rs    |  1 +
+ crates/slot-ui/tests/snes_shell.rs           |  1 +
+ crates/slot-ui/tests/tg16_hucard.rs          |  1 +
+ crates/slot-ui/tests/vb_cart.rs              |  1 +
+ crates/slot-ui/tests/wswan_cart.rs           |  1 +
+ crates/slot/src/app.rs                       |  7 +++
+ crates/slot/src/app/console_controls.rs      | 12 +----
+ crates/slot/src/emu.rs                       |  2 +-
+ crates/slot/src/invite.rs                    | 42 +++++++++++++++
+ crates/slot/tests/arcade_screen.rs           |  1 +
+ crates/slot/tests/console_controls.rs        | 54 ++++++++++++++++++++
+ crates/slot/tests/cpu_governor.rs            |  6 +--
+ crates/slot/tests/disc_chords.rs             |  7 +--
+ crates/slot/tests/fixtures/layout_golden.txt |  4 +-
+ crates/slot/tests/label_top.rs               |  1 +
+ crates/slot/tests/nes_eject_save.rs          |  2 +-
+ crates/slot/tests/nes_label_cache.rs         |  1 +
+ crates/slot/tests/nes_quick_menu.rs          | 45 +++-------------
+ crates/slot/tests/render_quick_retro.rs      |  9 ++--
+ crates/slot/tests/render_screen_scroll.rs    | 13 +++--
+ crates/slot/tests/render_sega_quick.rs       | 16 ++++--
+ crates/slot/tests/select_x_gba.rs            |  9 ++--
+ crates/slot/tests/shelf_restock.rs           |  1 +
+ crates/slot/tests/snes_emu_input.rs          | 22 +++-----
+ crates/slot/tests/wswan_canvas.rs            |  1 -
+ crates/slot/tests/wswan_options.rs           |  1 -
+ crates/slot/tests/wswan_saves.rs             |  2 +-
+ 52 files changed, 213 insertions(+), 98 deletions(-)
+
+diff --git a/crates/slot-store/src/console_controls.rs b/crates/slot-store/src/console_controls.rs
+index 9f68a06..f8b7f17 100644
+--- a/crates/slot-store/src/console_controls.rs
++++ b/crates/slot-store/src/console_controls.rs
+@@ -127,3 +127,16 @@ pub fn reset_console_controls(root: &Path, platform: Platform) -> std::io::Resul
+         .into_iter()
+         .try_for_each(|g| write_console_binding(root, platform, g, factory.game(g)))
+ }
++
++/// Unbinds Turbo A and Turbo B in every system's own controls file that exists, so a card that had upstream's
++/// Turbo Buttons switch off keeps turbo off on the systems with their own controls too (ADR 0108, ADR 0113).
++pub fn unbind_console_turbo(root: &Path) -> std::io::Result<()> {
++    Platform::SHELVES
++        .into_iter()
++        .filter(|p| p.keeps_own_controls() && root.join(own_file(*p)).exists())
++        .try_for_each(|p| {
++            [GameButton::TurboA, GameButton::TurboB]
++                .into_iter()
++                .try_for_each(|g| write_console_binding(root, p, g, None))
++        })
++}
+diff --git a/crates/slot-store/src/lib.rs b/crates/slot-store/src/lib.rs
+index 4782101..9776f65 100644
+--- a/crates/slot-store/src/lib.rs
++++ b/crates/slot-store/src/lib.rs
+@@ -62,7 +62,8 @@ pub use collections::{
+ };
+ pub use config::{move_config, CONFIG_DIR};
+ pub use console_controls::{
+-    console_factory, read_console_controls, reset_console_controls, write_console_binding,
++    console_factory, read_console_controls, reset_console_controls, unbind_console_turbo,
++    write_console_binding,
+ };
+ pub use core::{
+     core_for_platform, read_selected_cores, write_selected_core, Core, SELECTED_CORE_FILE,
+diff --git a/crates/slot-store/src/ps1.rs b/crates/slot-store/src/ps1.rs
+index e35b13d..8691ff1 100644
+--- a/crates/slot-store/src/ps1.rs
++++ b/crates/slot-store/src/ps1.rs
+@@ -181,6 +181,7 @@ fn tidy_shelf(root: &Path, platform: Platform, carts: &mut Vec<Cart>) {
+             title: String::new(),
+             code: String::new(),
+             shell: first.shell,
++            tags: first.tags.clone(),
+         });
+         gone.extend(discs.iter().map(|(_, i)| *i));
+     }
+diff --git a/crates/slot-ui/examples/logo_label.rs b/crates/slot-ui/examples/logo_label.rs
+index c7582a8..0b25821 100644
+--- a/crates/slot-ui/examples/logo_label.rs
++++ b/crates/slot-ui/examples/logo_label.rs
+@@ -62,6 +62,7 @@ fn logo_label(platform: Platform, stem: &str, logo: &[u8]) -> Option<Vec<u8>> {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     };
+     let (w, h) = label_size(&cart);
+     let (px, lw, lh) = decode(logo)?;
+diff --git a/crates/slot-ui/src/cart.rs b/crates/slot-ui/src/cart.rs
+index fc728d5..2ba0abd 100644
+--- a/crates/slot-ui/src/cart.rs
++++ b/crates/slot-ui/src/cart.rs
+@@ -479,7 +479,9 @@ pub fn writes_by_hand(cart: &Cart) -> bool {
+     if cart.platform == Platform::Nds {
+         return false;
+     }
+-    cart.label.is_none() && crate::hand::hand_font().is_some()
++    // The added shelves' own shells print their title card (retro_face), so only the
++    // Game Boy family shapes are written on.
++    cart.label.is_none() && retro_shell_of(cart).is_none() && crate::hand::hand_font().is_some()
+ }
+ 
+ pub struct HandReveal {
+@@ -496,6 +498,9 @@ pub fn hand_reveal(cart: &Cart, frames: u32) -> Option<HandReveal> {
+     if cart.platform == Platform::Nds {
+         return None;
+     }
++    if retro_shell_of(cart).is_some() {
++        return None;
++    }
+     let (mut blank, written) = hand_parts(&s, cart)?;
+     clip_to_silhouette(&s, &mut blank);
+     let frames = crate::hand::reveal(&written, frames)
+diff --git a/crates/slot-ui/src/quick_menu.rs b/crates/slot-ui/src/quick_menu.rs
+index 1464d55..efc7eb4 100644
+--- a/crates/slot-ui/src/quick_menu.rs
++++ b/crates/slot-ui/src/quick_menu.rs
+@@ -274,7 +274,7 @@ pub enum QuickRow {
+ }
+ 
+ impl QuickRow {
+-    pub const ALL: [QuickRow; 258 + cfg!(feature = "nds") as usize] = [
++    pub const ALL: [QuickRow; 260 + cfg!(feature = "nds") as usize] = [
+         QuickRow::FastForward,
+         QuickRow::FastForwardSound,
+         QuickRow::Screen,
+diff --git a/crates/slot-ui/tests/arcade_cart.rs b/crates/slot-ui/tests/arcade_cart.rs
+index 73e51a7..79add06 100644
+--- a/crates/slot-ui/tests/arcade_cart.rs
++++ b/crates/slot-ui/tests/arcade_cart.rs
+@@ -18,6 +18,7 @@ fn cart(platform: Platform, stem: &str, title: &str, label: Option<PathBuf>) ->
+         title: title.into(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/atari_cart.rs b/crates/slot-ui/tests/atari_cart.rs
+index 3ba738e..e583879 100644
+--- a/crates/slot-ui/tests/atari_cart.rs
++++ b/crates/slot-ui/tests/atari_cart.rs
+@@ -15,6 +15,7 @@ fn cart(platform: Platform, stem: &str) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/fds_cart.rs b/crates/slot-ui/tests/fds_cart.rs
+index 61b2fc2..1bf1fc8 100644
+--- a/crates/slot-ui/tests/fds_cart.rs
++++ b/crates/slot-ui/tests/fds_cart.rs
+@@ -23,6 +23,7 @@ fn cart(rom: PathBuf, label: Option<PathBuf>) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/neocd_case.rs b/crates/slot-ui/tests/neocd_case.rs
+index 23bcc94..6249a6a 100644
+--- a/crates/slot-ui/tests/neocd_case.rs
++++ b/crates/slot-ui/tests/neocd_case.rs
+@@ -15,6 +15,7 @@ fn disc(stem: &str, label: Option<PathBuf>) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/nes_clear.rs b/crates/slot-ui/tests/nes_clear.rs
+index 632c089..6708455 100644
+--- a/crates/slot-ui/tests/nes_clear.rs
++++ b/crates/slot-ui/tests/nes_clear.rs
+@@ -18,6 +18,7 @@ fn clear_cart(platform: Platform) -> Cart {
+             colour: [0x40, 0x80, 0xc0],
+             finish: ShellFinish::Clear,
+         }),
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/nes_gb_outline.rs b/crates/slot-ui/tests/nes_gb_outline.rs
+index ee7a4e2..5b1c8f8 100644
+--- a/crates/slot-ui/tests/nes_gb_outline.rs
++++ b/crates/slot-ui/tests/nes_gb_outline.rs
+@@ -20,6 +20,7 @@ fn gb_cart(dir: &tempfile::TempDir, cgb: u8, word: Option<Outline>) -> Cart {
+             colour: [1, 2, 3],
+             finish: ShellFinish::Solid,
+         }),
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/nes_region_shell.rs b/crates/slot-ui/tests/nes_region_shell.rs
+index 07afebc..74c4ad8 100644
+--- a/crates/slot-ui/tests/nes_region_shell.rs
++++ b/crates/slot-ui/tests/nes_region_shell.rs
+@@ -23,6 +23,7 @@ fn nes(stem: &str, word: Option<Outline>) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: word.map(choice),
++        tags: Vec::new(),
+     }
+ }
+ 
+@@ -42,6 +43,7 @@ fn snes(dir: &tempfile::TempDir, stem: &str, region: u8, word: Option<Outline>)
+         title: String::new(),
+         code: String::new(),
+         shell: word.map(choice),
++        tags: Vec::new(),
+     }
+ }
+ 
+@@ -75,6 +77,7 @@ fn a_snes_rom_with_no_header_picks_the_snes() {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     };
+     assert_eq!(retro_shell_of(&cart), SNES);
+ }
+diff --git a/crates/slot-ui/tests/nes_shell.rs b/crates/slot-ui/tests/nes_shell.rs
+index 9a36eb9..3551c7c 100644
+--- a/crates/slot-ui/tests/nes_shell.rs
++++ b/crates/slot-ui/tests/nes_shell.rs
+@@ -16,6 +16,7 @@ fn cart(platform: Platform, stem: &str) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/ngp_cart.rs b/crates/slot-ui/tests/ngp_cart.rs
+index 6cd693a..64ea6da 100644
+--- a/crates/slot-ui/tests/ngp_cart.rs
++++ b/crates/slot-ui/tests/ngp_cart.rs
+@@ -26,6 +26,7 @@ fn cart(rom: PathBuf, label: Option<PathBuf>) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/pcecd_case.rs b/crates/slot-ui/tests/pcecd_case.rs
+index 0964f95..3843258 100644
+--- a/crates/slot-ui/tests/pcecd_case.rs
++++ b/crates/slot-ui/tests/pcecd_case.rs
+@@ -15,6 +15,7 @@ fn disc(stem: &str, label: Option<PathBuf>) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/pico8_cart.rs b/crates/slot-ui/tests/pico8_cart.rs
+index 9fe0bd5..310e8d9 100644
+--- a/crates/slot-ui/tests/pico8_cart.rs
++++ b/crates/slot-ui/tests/pico8_cart.rs
+@@ -25,6 +25,7 @@ fn cart(rom: PathBuf, label: Option<PathBuf>) -> Cart {
+         title: "Celeste".into(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/ps1_case.rs b/crates/slot-ui/tests/ps1_case.rs
+index 9d0d545..96e2089 100644
+--- a/crates/slot-ui/tests/ps1_case.rs
++++ b/crates/slot-ui/tests/ps1_case.rs
+@@ -19,6 +19,7 @@ fn disc(stem: &str, rom: PathBuf, label: Option<PathBuf>) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/render_nes_region.rs b/crates/slot-ui/tests/render_nes_region.rs
+index 63c1805..7dc3d84 100644
+--- a/crates/slot-ui/tests/render_nes_region.rs
++++ b/crates/slot-ui/tests/render_nes_region.rs
+@@ -38,6 +38,7 @@ fn cart(platform: Platform, stem: &str, rom: PathBuf) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/render_nes_shelves.rs b/crates/slot-ui/tests/render_nes_shelves.rs
+index 01db7d1..c373cf1 100644
+--- a/crates/slot-ui/tests/render_nes_shelves.rs
++++ b/crates/slot-ui/tests/render_nes_shelves.rs
+@@ -110,6 +110,7 @@ fn cart_of(kind: RetroShell, label: Option<PathBuf>) -> Cart {
+         code: String::new(),
+         shell: None,
+         title: String::new(),
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/retro_bitmap.rs b/crates/slot-ui/tests/retro_bitmap.rs
+index 1a70e19..0fe838e 100644
+--- a/crates/slot-ui/tests/retro_bitmap.rs
++++ b/crates/slot-ui/tests/retro_bitmap.rs
+@@ -134,6 +134,7 @@ fn cart(kind: RetroShell, colour: [u8; 3], finish: ShellFinish) -> Cart {
+             colour,
+             finish,
+         }),
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/s32x_cart.rs b/crates/slot-ui/tests/s32x_cart.rs
+index f0a76ce..4fb7bd2 100644
+--- a/crates/slot-ui/tests/s32x_cart.rs
++++ b/crates/slot-ui/tests/s32x_cart.rs
+@@ -26,6 +26,7 @@ fn cart(rom: PathBuf, label: Option<PathBuf>) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/sega_shell.rs b/crates/slot-ui/tests/sega_shell.rs
+index 515b90e..47ec77c 100644
+--- a/crates/slot-ui/tests/sega_shell.rs
++++ b/crates/slot-ui/tests/sega_shell.rs
+@@ -20,6 +20,7 @@ fn cart(platform: Platform, rom: PathBuf, word: Option<Outline>) -> Cart {
+             colour: [0x10, 0x20, 0x30],
+             finish: ShellFinish::Solid,
+         }),
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/segacd_case.rs b/crates/slot-ui/tests/segacd_case.rs
+index fdb65f1..140b540 100644
+--- a/crates/slot-ui/tests/segacd_case.rs
++++ b/crates/slot-ui/tests/segacd_case.rs
+@@ -15,6 +15,7 @@ fn disc(platform: Platform, stem: &str, rom: PathBuf, label: Option<PathBuf>) ->
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/sgx_card.rs b/crates/slot-ui/tests/sgx_card.rs
+index 763e66d..4bb083c 100644
+--- a/crates/slot-ui/tests/sgx_card.rs
++++ b/crates/slot-ui/tests/sgx_card.rs
+@@ -19,6 +19,7 @@ fn on_the_sgx_shelf(file: &str, label: Option<PathBuf>) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/shelf_fast_scroll.rs b/crates/slot-ui/tests/shelf_fast_scroll.rs
+index 7be704a..a353c77 100644
+--- a/crates/slot-ui/tests/shelf_fast_scroll.rs
++++ b/crates/slot-ui/tests/shelf_fast_scroll.rs
+@@ -12,6 +12,7 @@ fn shelf_with(n: usize) -> Shelf {
+                 code: String::new(),
+                 shell: None,
+                 title: format!("GAME {i:03}"),
++                tags: Vec::new(),
+             })
+             .collect(),
+     )
+diff --git a/crates/slot-ui/tests/snes_shell.rs b/crates/slot-ui/tests/snes_shell.rs
+index 021b7fc..1275b09 100644
+--- a/crates/slot-ui/tests/snes_shell.rs
++++ b/crates/slot-ui/tests/snes_shell.rs
+@@ -13,6 +13,7 @@ fn a_snes_cart_has_the_sampled_grey_solid_shell() {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     };
+     let shell = shell_for(&cart);
+     assert_eq!(shell.colour, [0x9f, 0x9c, 0xa2]);
+diff --git a/crates/slot-ui/tests/tg16_hucard.rs b/crates/slot-ui/tests/tg16_hucard.rs
+index 868a0aa..8926d98 100644
+--- a/crates/slot-ui/tests/tg16_hucard.rs
++++ b/crates/slot-ui/tests/tg16_hucard.rs
+@@ -15,6 +15,7 @@ fn hucard(label: Option<PathBuf>) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/vb_cart.rs b/crates/slot-ui/tests/vb_cart.rs
+index fd3b31f..69b9250 100644
+--- a/crates/slot-ui/tests/vb_cart.rs
++++ b/crates/slot-ui/tests/vb_cart.rs
+@@ -24,6 +24,7 @@ fn cart(rom: PathBuf, label: Option<PathBuf>) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot-ui/tests/wswan_cart.rs b/crates/slot-ui/tests/wswan_cart.rs
+index acb6ec4..699393a 100644
+--- a/crates/slot-ui/tests/wswan_cart.rs
++++ b/crates/slot-ui/tests/wswan_cart.rs
+@@ -23,6 +23,7 @@ fn cart(rom: PathBuf) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
+index 0f1ca4c..0e431f9 100644
+--- a/crates/slot/src/app.rs
++++ b/crates/slot/src/app.rs
+@@ -5259,6 +5259,13 @@ impl App {
+             eprintln!("slot: turbo off: controls: {e}");
+             return;
+         }
++        // The systems with their own controls (ADR 0108) would still bind Turbo A and B on their own.
++        let written = slot_store::unbind_console_turbo(root);
++        self.card_writes.wrote("controls", &written);
++        if let Err(e) = written {
++            eprintln!("slot: turbo off: console controls: {e}");
++            return;
++        }
+         let written = write_slot_state(root, &self.state);
+         self.card_writes.wrote("state", &written);
+         match written {
+diff --git a/crates/slot/src/app/console_controls.rs b/crates/slot/src/app/console_controls.rs
+index 8da710d..c36b993 100644
+--- a/crates/slot/src/app/console_controls.rs
++++ b/crates/slot/src/app/console_controls.rs
+@@ -80,10 +80,7 @@ impl App {
+         let labels = console_pad::labels(mode, &self.console.names);
+         QuickRow::IN_GAME
+             .into_iter()
+-            .filter(|r| match labels.iter().find(|(l, _)| l == r) {
+-                Some((_, text)) => text.starts_with("Turbo ") && !self.state.turbo,
+-                None => true,
+-            })
++            .filter(|r| !labels.iter().any(|(l, _)| l == r))
+             .collect()
+     }
+ 
+@@ -157,12 +154,7 @@ impl App {
+                 }
+             }
+         }
+-        Some(crate::input::Table::new(
+-            &controls,
+-            &keys,
+-            &self.carousel,
+-            true,
+-        ))
++        Some(crate::input::Table::new(&controls, &keys, &self.carousel))
+     }
+ 
+     pub fn console_label_texts(&self) -> Vec<String> {
+diff --git a/crates/slot/src/emu.rs b/crates/slot/src/emu.rs
+index bdd811b..f84567f 100644
+--- a/crates/slot/src/emu.rs
++++ b/crates/slot/src/emu.rs
+@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
+ 
+ use crate::cable::{self, Cable};
+ use slot_retro::{
+-    ButtonMask, DiscEvent, Link, LinkChannel, RetroCore, Rumble, TurboMode, NETPACKET_RELIABLE,
++    mask_for, ButtonMask, DiscEvent, Link, LinkChannel, RetroCore, Rumble, NETPACKET_RELIABLE,
+ };
+ 
+ use crate::audio::Ring;
+diff --git a/crates/slot/src/invite.rs b/crates/slot/src/invite.rs
+index 74fda14..ee95da9 100644
+--- a/crates/slot/src/invite.rs
++++ b/crates/slot/src/invite.rs
+@@ -41,6 +41,25 @@ fn core_byte(core: Core) -> u8 {
+         Core::Mgba => 1,
+         Core::Gpsp => 2,
+         Core::Gambatte => 3,
++        // The added shelves' cores have no link cable, so an invite never names them.
++        Core::Fceumm
++        | Core::Snes9x
++        | Core::Nestopia
++        | Core::Snes9x2005Plus
++        | Core::GenesisPlusGx
++        | Core::PcsxRearmed
++        | Core::MednafenPceFast
++        | Core::MednafenSupergrafx
++        | Core::MednafenWswan
++        | Core::MednafenLynx
++        | Core::MednafenNgp
++        | Core::Picodrive
++        | Core::Stella2014
++        | Core::Prosystem
++        | Core::MednafenVb
++        | Core::Fake08
++        | Core::Fbneo
++        | Core::Neocd => 0,
+         #[cfg(feature = "nds")]
+         Core::Dsperate => 0,
+     }
+@@ -60,6 +79,29 @@ fn platform_byte(platform: Platform) -> u8 {
+         Platform::Gb => 1,
+         Platform::Gbc => 2,
+         Platform::Gba | Platform::Gbav => 3,
++        Platform::Nes
++        | Platform::Snes
++        | Platform::Gg
++        | Platform::Sms
++        | Platform::Md
++        | Platform::Ps1
++        | Platform::Tg16
++        | Platform::Ws
++        | Platform::Lynx
++        | Platform::Ngp
++        | Platform::S32x
++        | Platform::A2600
++        | Platform::A7800
++        | Platform::Vb
++        | Platform::NeoGeo
++        | Platform::Cps1
++        | Platform::Cps2
++        | Platform::Fds
++        | Platform::Pico8
++        | Platform::Sgx
++        | Platform::Pcecd
++        | Platform::SegaCd
++        | Platform::Neocd => 0,
+         #[cfg(feature = "nds")]
+         Platform::Nds => 0,
+     }
+diff --git a/crates/slot/tests/arcade_screen.rs b/crates/slot/tests/arcade_screen.rs
+index 1a1da81..c76a7f9 100644
+--- a/crates/slot/tests/arcade_screen.rs
++++ b/crates/slot/tests/arcade_screen.rs
+@@ -170,6 +170,7 @@ fn a_turned_game_turns_the_pad_with_it_and_leaves_every_button_alone() {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     };
+     assert_eq!(
+         pad_code(d.path(), Some(&cart), Platform::Cps2, false),
+diff --git a/crates/slot/tests/console_controls.rs b/crates/slot/tests/console_controls.rs
+index f9c239b..02b38fc 100644
+--- a/crates/slot/tests/console_controls.rs
++++ b/crates/slot/tests/console_controls.rs
+@@ -142,3 +142,57 @@ fn the_playstation_page_has_l2_and_r2_rows_on_l2_and_r2_and_flags_nothing() {
+         assert_eq!(a.clash(row), None, "{row:?} is flagged by default");
+     }
+ }
++
++// Upstream 1.16 moved a card's Turbo Buttons switch off to unbound Turbo A and B; a system with its own
++// controls file must lose its own Turbo bindings too, or turbo comes back there (ADR 0113).
++#[test]
++fn a_card_with_turbo_off_unbinds_turbo_on_the_systems_with_their_own_controls() {
++    let d = common::tmp_root_with_carts(&["Emerald"]);
++    let root = d.path();
++    common::clocked(root);
++    let state = root.join("Config/slot.state");
++    let text = std::fs::read_to_string(&state).unwrap();
++    std::fs::write(&state, format!("{text}turbo=0\n")).unwrap();
++    let x = Binding::plain(Device::X);
++    let y = Binding::plain(Device::Y);
++    slot_store::write_console_binding(root, Platform::Nes, GameButton::TurboA, x).unwrap();
++    slot_store::write_console_binding(root, Platform::Nes, GameButton::A, y).unwrap();
++    slot_store::write_console_binding(root, Platform::Snes, GameButton::TurboB, y).unwrap();
++
++    drop(App::boot(root));
++
++    let nes = slot_store::read_console_controls(root, Platform::Nes);
++    let snes = slot_store::read_console_controls(root, Platform::Snes);
++    assert_eq!(
++        nes.game(GameButton::TurboA),
++        None,
++        "NES keeps its own Turbo A"
++    );
++    assert_eq!(
++        nes.game(GameButton::TurboB),
++        None,
++        "NES keeps its own Turbo B"
++    );
++    assert_eq!(
++        snes.game(GameButton::TurboB),
++        None,
++        "SNES keeps its own Turbo B"
++    );
++    assert_eq!(nes.game(GameButton::A), y, "the NES A binding was lost");
++    assert!(
++        !root
++            .join(format!("Config/controls/{}.txt", Platform::Md.dir_name()))
++            .exists(),
++        "a system with no controls file of its own got one"
++    );
++    let state = std::fs::read_to_string(root.join("Config/slot.state")).unwrap();
++    assert!(!state.lines().any(|l| l.starts_with("turbo=")));
++
++    // A later choice in the per-system page is kept: the migration runs once.
++    slot_store::write_console_binding(root, Platform::Nes, GameButton::TurboA, x).unwrap();
++    drop(App::boot(root));
++    assert_eq!(
++        slot_store::read_console_controls(root, Platform::Nes).game(GameButton::TurboA),
++        x
++    );
++}
+diff --git a/crates/slot/tests/cpu_governor.rs b/crates/slot/tests/cpu_governor.rs
+index 2188838..9abf654 100644
+--- a/crates/slot/tests/cpu_governor.rs
++++ b/crates/slot/tests/cpu_governor.rs
+@@ -45,10 +45,10 @@ fn open_cpu_row(app: &mut App) {
+ }
+ 
+ #[test]
+-fn the_cpu_row_sits_on_the_general_page_just_above_lid_power_off() {
++fn the_cpu_row_sits_on_the_general_page_just_above_kid_mode() {
+     let at = |r: QuickRow| QuickRow::GENERAL.iter().position(|g| *g == r);
+-    assert_eq!(at(QuickRow::Cpu).map(|i| i + 1), at(QuickRow::LidOff));
+-    assert_eq!(at(QuickRow::LidOff).map(|i| i + 1), at(QuickRow::KidMode));
++    assert_eq!(at(QuickRow::Cpu).map(|i| i + 1), at(QuickRow::KidMode));
++    assert_eq!(QuickRow::LidOff.parent(), Some(QuickRow::System));
+     assert_eq!(QuickRow::Cpu.parent(), Some(QuickRow::General));
+     assert_eq!(QuickRow::Cpu.label(), "CPU");
+ }
+diff --git a/crates/slot/tests/disc_chords.rs b/crates/slot/tests/disc_chords.rs
+index add17f0..63814d3 100644
+--- a/crates/slot/tests/disc_chords.rs
++++ b/crates/slot/tests/disc_chords.rs
+@@ -12,12 +12,7 @@ fn select_with(g: &mut Gestures, b: Btn) -> Vec<Action> {
+ }
+ 
+ fn gestures(platform: Platform, shortcuts: &ShortcutKeys) -> Gestures {
+-    let table = Table::new(
+-        &Controls::default(),
+-        shortcuts,
+-        &CarouselKeys::default(),
+-        true,
+-    );
++    let table = Table::new(&Controls::default(), shortcuts, &CarouselKeys::default());
+     let mut entries = table.entries();
+     slot::snes_input::keep_applicable(&mut entries, platform, platform.select_x_toggles_picture());
+     let mut g = Gestures::new();
+diff --git a/crates/slot/tests/fixtures/layout_golden.txt b/crates/slot/tests/fixtures/layout_golden.txt
+index 6284e9a..66b3359 100644
+--- a/crates/slot/tests/fixtures/layout_golden.txt
++++ b/crates/slot/tests/fixtures/layout_golden.txt
+@@ -2,8 +2,8 @@ shelf 720x480 146624870dab6faf
+ shelf 640x480 36d8ceac6b189d43
+ quick-menu 720x480 bae3668081479ac2
+ quick-menu 640x480 dde1fe5a255725a8
+-settings-long-list 720x480 5c4c964f7d3e1675
+-settings-long-list 640x480 b0c542138b8f8eff
++settings-long-list 720x480 e8040a9453ee1c54
++settings-long-list 640x480 12c67ec0a93031da
+ gba-sp-frame 720x480 ca438bd6f9bf87c0
+ gba-sp-frame 640x480 3c37d7ef4065304a
+ gba-integer 720x480 ca438bd6f9bf87c0
+diff --git a/crates/slot/tests/label_top.rs b/crates/slot/tests/label_top.rs
+index be86116..2b87548 100644
+--- a/crates/slot/tests/label_top.rs
++++ b/crates/slot/tests/label_top.rs
+@@ -36,6 +36,7 @@ fn cart(root: &Path, platform: Platform, stem: &str, w: u32, h: u32) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot/tests/nes_eject_save.rs b/crates/slot/tests/nes_eject_save.rs
+index 0802062..133c7b7 100644
+--- a/crates/slot/tests/nes_eject_save.rs
++++ b/crates/slot/tests/nes_eject_save.rs
+@@ -95,7 +95,7 @@ fn a_sav_on_the_card_is_loaded_into_the_core_when_the_cart_goes_back_in() {
+     for (platform, rom, dylib) in battery_carts() {
+         let root = with_a_second_cart(platform, &rom, &dylib);
+         let mut state = read_slot_state(root.path());
+-        state.eject_save = false;
++        state.resume_insert = false;
+         write_slot_state(root.path(), &state).expect("write slot.state");
+         let mut first = real_seat::play(root.path(), true);
+         eject(&mut first);
+diff --git a/crates/slot/tests/nes_label_cache.rs b/crates/slot/tests/nes_label_cache.rs
+index ebfca44..dc1ff1e 100644
+--- a/crates/slot/tests/nes_label_cache.rs
++++ b/crates/slot/tests/nes_label_cache.rs
+@@ -25,6 +25,7 @@ fn nes_cart(root: &Path, stem: &str) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot/tests/nes_quick_menu.rs b/crates/slot/tests/nes_quick_menu.rs
+index dd2e7e0..4bdbd38 100644
+--- a/crates/slot/tests/nes_quick_menu.rs
++++ b/crates/slot/tests/nes_quick_menu.rs
+@@ -181,26 +181,7 @@ fn the_fast_forward_row_steps_the_speed_and_the_card_remembers_it() {
+     }
+ }
+ 
+-#[test]
+-fn the_turbo_row_flips_its_setting_on_the_nes_and_snes_shelves() {
+-    for platform in [Platform::Nes, Platform::Snes] {
+-        let (root, mut app) = on_shelf(platform);
+-        open_at(&mut app, QuickRow::Turbo);
+-        assert!(app.turbo());
+-        press(&mut app, Btn::Right);
+-        assert_eq!(app.quick_value(QuickRow::Turbo), Some(QuickValue::Off));
+-        assert!(!app.turbo(), "{platform:?}");
+-        assert!(!read_slot_state(root.path()).turbo, "{platform:?}");
+-    }
+-}
+-
+-fn recorded(
+-    platform: Platform,
+-    turbo: bool,
+-    which: Core,
+-    dylib: PathBuf,
+-    rom: PathBuf,
+-) -> Vec<u16> {
++fn recorded(platform: Platform, which: Core, dylib: PathBuf, rom: PathBuf) -> Vec<u16> {
+     let root = tmp_root_with_real_carts(&[]);
+     let (ran, inputs) = (
+         Arc::new(AtomicU64::new(0)),
+@@ -216,7 +197,6 @@ fn recorded(
+     let emu = EmuHandle::spawn(Box::new(core), rom, sink.ring(), None, None);
+     emu.set_speed(Speed::Normal);
+     emu.set_pass_through(platform.passes_xy_through());
+-    emu.set_turbo(turbo);
+     let deadline = Instant::now() + Duration::from_secs(10);
+     while emu.state() == CoreState::Loading {
+         assert!(Instant::now() < deadline, "the core never loaded");
+@@ -237,42 +217,31 @@ fn held() -> ButtonMask {
+ }
+ 
+ #[test]
+-fn the_turbo_setting_changes_nothing_that_reaches_the_snes_core() {
++fn turbo_never_touches_what_reaches_the_snes_core() {
+     let _g = core_lock();
+     let Some(dylib) = require_core("snes9x") else {
+         return;
+     };
+-    for (turbo, map) in [(true, Map::Lo), (false, Map::Hi), (false, Map::Lo)] {
++    for (name, map) in [("HiROM", Map::Hi), ("LoROM", Map::Lo)] {
+         let rom = snes_rom("snes_turbo.sfc", map, false, 0);
+-        let seen = recorded(Platform::Snes, turbo, Core::Snes9x, dylib.clone(), rom);
++        let seen = recorded(Platform::Snes, Core::Snes9x, dylib.clone(), rom);
+         assert!(
+             seen.iter().all(|m| *m == held().0),
+-            "turbo {turbo}: the core was handed something else: {seen:?}"
++            "{name}: the core was handed something else: {seen:?}"
+         );
+     }
+ }
+ 
+ #[test]
+-fn the_turbo_setting_does_change_what_reaches_the_nes_core() {
++fn turbo_pulses_a_on_the_nes_core() {
+     let _g = core_lock();
+     let Some(dylib) = fceumm() else {
+         return;
+     };
+     let rom = nes_rom("nes_turbo.nes", false);
+-    let on = recorded(
+-        Platform::Nes,
+-        true,
+-        Core::Fceumm,
+-        dylib.clone(),
+-        rom.clone(),
+-    );
+-    let off = recorded(Platform::Nes, false, Core::Fceumm, dylib, rom);
++    let on = recorded(Platform::Nes, Core::Fceumm, dylib, rom);
+     assert!(
+         on.iter().any(|m| m & ButtonMask::A != 0) && on.iter().any(|m| m & ButtonMask::A == 0),
+         "turbo never pulsed A: {on:?}"
+     );
+-    assert!(
+-        off.iter().all(|m| *m == ButtonMask::START),
+-        "turbo off still sent X, Y or A: {off:?}"
+-    );
+ }
+diff --git a/crates/slot/tests/render_quick_retro.rs b/crates/slot/tests/render_quick_retro.rs
+index 68496e5..bc88968 100644
+--- a/crates/slot/tests/render_quick_retro.rs
++++ b/crates/slot/tests/render_quick_retro.rs
+@@ -10,7 +10,7 @@ use slot_gfx::{Compositor, HeadlessSurface, OUT_H, OUT_W};
+ use slot_input::{Btn, InputSource, Millis, RawEvent};
+ use slot_power::SimPlatform;
+ use slot_store::Platform;
+-use slot_ui::{QuickRow, QUICK_LABEL_X, QUICK_PITCH};
++use slot_ui::{QuickRow, QUICK_EDGE, QUICK_LABEL_X, QUICK_PITCH};
+ 
+ struct Script(VecDeque<Vec<RawEvent>>);
+ 
+@@ -63,7 +63,9 @@ fn the_screen_lists_nes_page_prints_one_shader_row_with_its_value() {
+     f.upload_faces(&mut c);
+     let mut input = Script(VecDeque::new());
+     tap(&mut f, &mut input, Btn::Menu);
+-    tap(&mut f, &mut input, Btn::Down);
++    for _ in 0..QuickRow::Screen.position(&f.app().hidden_rows()) {
++        tap(&mut f, &mut input, Btn::Down);
++    }
+     tap(&mut f, &mut input, Btn::A);
+     for _ in 0..QuickRow::ScreenNes.position(&[]) {
+         tap(&mut f, &mut input, Btn::Down);
+@@ -80,7 +82,8 @@ fn the_screen_lists_nes_page_prints_one_shader_row_with_its_value() {
+         let i = (y * OUT_W as usize + x) * 4;
+         px[i..i + 3].iter().all(|c| *c > 0xc0)
+     };
+-    let rows: Vec<usize> = (0..400)
++    // From the menu window down: since v1.15.3 the battery and clock sit in the top corners.
++    let rows: Vec<usize> = (QUICK_EDGE as usize..400)
+         .filter(|y| (x0..360).any(|x| white(x, *y)))
+         .collect();
+     let (first_row, last_row) = (rows[0], rows[rows.len() - 1]);
+diff --git a/crates/slot/tests/render_screen_scroll.rs b/crates/slot/tests/render_screen_scroll.rs
+index a461bf6..1e7399d 100644
+--- a/crates/slot/tests/render_screen_scroll.rs
++++ b/crates/slot/tests/render_screen_scroll.rs
+@@ -10,7 +10,7 @@ use slot_gfx::{Compositor, HeadlessSurface, OUT_W};
+ use slot_input::{Btn, InputSource, Millis, RawEvent};
+ use slot_power::SimPlatform;
+ use slot_store::Platform;
+-use slot_ui::{quick_row_top_at, QuickRow, QUICK_PITCH};
++use slot_ui::{quick_row_top_at, QuickRow, QUICK_EDGE, QUICK_PITCH};
+ use tempfile::TempDir;
+ 
+ const LEGEND_TOP: usize = 427;
+@@ -51,8 +51,9 @@ fn card_with_every_system() -> TempDir {
+     d
+ }
+ 
++// From the menu window down: since v1.15.3 the battery and clock sit in the top corners.
+ fn rows_where(px: &[u8], ink: impl Fn(&[u8]) -> bool) -> Vec<usize> {
+-    (0..FOOTER_EDGE)
++    (QUICK_EDGE as usize..FOOTER_EDGE)
+         .filter(|y| {
+             (0..OUT_W as usize - SCROLL_BAR_EDGE).any(|x| {
+                 let i = (y * OUT_W as usize + x) * 4;
+@@ -75,7 +76,9 @@ fn the_nine_system_screen_list_draws_every_row_between_the_top_and_the_legend()
+     f.upload_faces(&mut c);
+     let mut input = Script(VecDeque::new());
+     tap(&mut f, &mut input, Btn::Menu);
+-    tap(&mut f, &mut input, Btn::Down);
++    for _ in 0..QuickRow::Screen.position(&f.app().hidden_rows()) {
++        tap(&mut f, &mut input, Btn::Down);
++    }
+     tap(&mut f, &mut input, Btn::A);
+     assert_eq!(QuickRow::ScreenGba.shown(&f.app().hidden_rows()).len(), 10);
+     f.compose(&mut c);
+@@ -101,7 +104,9 @@ fn moving_to_playstation_scrolls_its_row_into_view() {
+     f.upload_faces(&mut c);
+     let mut input = Script(VecDeque::new());
+     tap(&mut f, &mut input, Btn::Menu);
+-    tap(&mut f, &mut input, Btn::Down);
++    for _ in 0..QuickRow::Screen.position(&f.app().hidden_rows()) {
++        tap(&mut f, &mut input, Btn::Down);
++    }
+     tap(&mut f, &mut input, Btn::A);
+     let hidden = f.app().hidden_rows();
+     for _ in 0..QuickRow::ScreenPs1.position(&hidden) {
+diff --git a/crates/slot/tests/render_sega_quick.rs b/crates/slot/tests/render_sega_quick.rs
+index 09f028f..5a82781 100644
+--- a/crates/slot/tests/render_sega_quick.rs
++++ b/crates/slot/tests/render_sega_quick.rs
+@@ -10,7 +10,7 @@ use slot_gfx::{Compositor, HeadlessSurface, OUT_H, OUT_W};
+ use slot_input::{Btn, InputSource, Millis, RawEvent};
+ use slot_power::SimPlatform;
+ use slot_store::Platform;
+-use slot_ui::{QUICK_LABEL_X, QUICK_VISIBLE};
++use slot_ui::{QuickRow, QUICK_EDGE, QUICK_LABEL_X, QUICK_VISIBLE};
+ 
+ struct Script(VecDeque<Vec<RawEvent>>);
+ 
+@@ -69,7 +69,9 @@ fn the_full_screen_list_of_eight_systems_fits_between_the_top_and_the_legend() {
+     f.upload_faces(&mut c);
+     let mut input = Script(VecDeque::new());
+     tap(&mut f, &mut input, Btn::Menu);
+-    tap(&mut f, &mut input, Btn::Down);
++    for _ in 0..QuickRow::Screen.position(&f.app().hidden_rows()) {
++        tap(&mut f, &mut input, Btn::Down);
++    }
+     tap(&mut f, &mut input, Btn::A);
+     f.compose(&mut c);
+     let px = c.read_frame();
+@@ -79,10 +81,16 @@ fn the_full_screen_list_of_eight_systems_fits_between_the_top_and_the_legend() {
+         let i = (y * OUT_W as usize + x) * 4;
+         px[i..i + 3].iter().all(|c| *c > 0x70)
+     };
+-    let rows: Vec<usize> = (0..424).filter(|y| (x0..360).any(|x| ink(x, *y))).collect();
++    // From the menu window down: since v1.15.3 the battery and clock sit in the top corners.
++    let rows: Vec<usize> = (QUICK_EDGE as usize..424)
++        .filter(|y| (x0..360).any(|x| ink(x, *y)))
++        .collect();
+     let bands = rows.windows(2).filter(|w| w[1] > w[0] + 1).count() + 1;
+     assert_eq!(bands, QUICK_VISIBLE, "eight rows scroll in a window");
+-    assert!(rows[0] > 0, "the first row is cut at the top");
++    assert!(
++        rows[0] > QUICK_EDGE as usize,
++        "the first row is cut at the top"
++    );
+     assert!(
+         *rows.last().expect("ink") < 427,
+         "the last row runs into the legend"
+diff --git a/crates/slot/tests/select_x_gba.rs b/crates/slot/tests/select_x_gba.rs
+index 3f22564..8d90ffb 100644
+--- a/crates/slot/tests/select_x_gba.rs
++++ b/crates/slot/tests/select_x_gba.rs
+@@ -43,24 +43,25 @@ colour_correction_gba=0
+ colour_correction_gb=0
+ shader_gba=grid
+ shader_gb=simpletex
+-eject_save=1
+-turbo=1
+ rewind=1
+ gb_palettes=0
+ gb_palette=DMG Green
+ appearance=dark
+-wallpaper=default
++wallpaper=Slot.png
+ colour_correction_gbc=0
+ shader_gbc=simpletex
+ dim=0
+ saturation=0
+ contrast=0
+ wallpaper_tint=off
++wallpapers_given=1
+ show_recents=0
+ show_titles=0
++battery_display=both
+ gb_core=gambatte
+ left_stick_dpad=1
+-auto_load=1
++resume_insert=1
++resume_power_on=1
+ bezel_gba=ags-102
+ bezel_gb=ags-102
+ bezel_gbc=ags-102
+diff --git a/crates/slot/tests/shelf_restock.rs b/crates/slot/tests/shelf_restock.rs
+index 9840ab4..69bf5b9 100644
+--- a/crates/slot/tests/shelf_restock.rs
++++ b/crates/slot/tests/shelf_restock.rs
+@@ -16,6 +16,7 @@ fn cart(platform: Platform, stem: &str) -> Cart {
+         title: String::new(),
+         code: String::new(),
+         shell: None,
++        tags: Vec::new(),
+     }
+ }
+ 
+diff --git a/crates/slot/tests/snes_emu_input.rs b/crates/slot/tests/snes_emu_input.rs
+index 1f315a7..3c3137a 100644
+--- a/crates/slot/tests/snes_emu_input.rs
++++ b/crates/slot/tests/snes_emu_input.rs
+@@ -45,7 +45,7 @@ impl RetroCore for Recorder {
+     }
+ }
+ 
+-fn held_masks(pass_through: bool, turbo: bool) -> Vec<u16> {
++fn held_masks(pass_through: bool) -> Vec<u16> {
+     let seen = Arc::new(Mutex::new(Vec::new()));
+     let mut sink = StubSink::new();
+     sink.open(32_768).expect("the stub refused to open");
+@@ -66,7 +66,6 @@ fn held_masks(pass_through: bool, turbo: bool) -> Vec<u16> {
+         None,
+     );
+     emu.set_pass_through(pass_through);
+-    emu.set_turbo(turbo);
+     emu.set_input(ButtonMask(XY | LR));
+     emu.set_speed(Speed::Normal);
+     let deadline = Instant::now() + Duration::from_secs(5);
+@@ -93,25 +92,16 @@ fn held_masks(pass_through: bool, turbo: bool) -> Vec<u16> {
+ }
+ 
+ #[test]
+-fn x_y_l_and_r_reach_the_core_on_every_frame_with_turbo_on() {
+-    for mask in held_masks(true, true) {
+-        assert_eq!(mask, XY | LR);
+-    }
+-}
+-
+-#[test]
+-fn x_y_l_and_r_reach_the_core_on_every_frame_with_turbo_off() {
+-    for mask in held_masks(true, false) {
++fn x_y_l_and_r_reach_the_core_on_every_frame() {
++    for mask in held_masks(true) {
+         assert_eq!(mask, XY | LR);
+     }
+ }
+ 
+ #[test]
+ fn without_pass_through_the_core_never_sees_x_or_y() {
+-    for turbo in [true, false] {
+-        for mask in held_masks(false, turbo) {
+-            assert_eq!(mask & XY, 0);
+-            assert_eq!(mask & LR, LR);
+-        }
++    for mask in held_masks(false) {
++        assert_eq!(mask & XY, 0);
++        assert_eq!(mask & LR, LR);
+     }
+ }
+diff --git a/crates/slot/tests/wswan_canvas.rs b/crates/slot/tests/wswan_canvas.rs
+index 127f55c..6b1df9a 100644
+--- a/crates/slot/tests/wswan_canvas.rs
++++ b/crates/slot/tests/wswan_canvas.rs
+@@ -90,7 +90,6 @@ fn native_refresh_opens_at_75_47_fps() {
+         Platform::Ws,
+         "",
+         false,
+-        slot_store::Blending::Off,
+         None,
+         None,
+     )
+diff --git a/crates/slot/tests/wswan_options.rs b/crates/slot/tests/wswan_options.rs
+index 0115ad2..1ae8817 100644
+--- a/crates/slot/tests/wswan_options.rs
++++ b/crates/slot/tests/wswan_options.rs
+@@ -25,7 +25,6 @@ fn opened(vertical: bool) -> Option<(tempfile::TempDir, Box<dyn RetroCore>)> {
+         Platform::Ws,
+         "",
+         false,
+-        slot_store::Blending::Off,
+         None,
+         None,
+     )
+diff --git a/crates/slot/tests/wswan_saves.rs b/crates/slot/tests/wswan_saves.rs
+index 3d9a5c3..171d4c8 100644
+--- a/crates/slot/tests/wswan_saves.rs
++++ b/crates/slot/tests/wswan_saves.rs
+@@ -32,7 +32,7 @@ fn seated(code: Code, save: Save) -> Option<tempfile::TempDir> {
+         false,
+     );
+     let mut state = read_slot_state(root.path());
+-    state.eject_save = false;
++    state.resume_insert = false;
+     write_slot_state(root.path(), &state).expect("write slot.state");
+     Some(root)
+ }

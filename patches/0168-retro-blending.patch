@@ -1,0 +1,1460 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Paiva <42199148+felipecpaiva@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 17:55:38 +0400
+Subject: [PATCH] retro-blending
+
+---
+ crates/slot-store/src/slot_state.rs     |  24 ++-
+ crates/slot-ui/src/quick_menu.rs        | 235 ++++++++++++++++++------
+ crates/slot-ui/src/quick_retro.rs       |  74 +++++---
+ crates/slot/src/app.rs                  | 143 +++++++++++++-
+ crates/slot/src/app/retro_blending.rs   |  25 +++
+ crates/slot/src/lib.rs                  |   1 +
+ crates/slot/src/retro_blending.rs       |  39 ++++
+ crates/slot/tests/arcade_screen.rs      |   6 +-
+ crates/slot/tests/atari_screen.rs       |   6 +-
+ crates/slot/tests/fds_screen.rs         |   4 +-
+ crates/slot/tests/lynx_screen.rs        |   3 +-
+ crates/slot/tests/ngp_screen.rs         |   5 +-
+ crates/slot/tests/pcecd_platform.rs     |   2 +-
+ crates/slot/tests/pico8_screen.rs       |   2 +-
+ crates/slot/tests/ps1_screen.rs         |   3 +-
+ crates/slot/tests/quick_retro_shader.rs |   8 +-
+ crates/slot/tests/retro_blending.rs     | 218 ++++++++++++++++++++++
+ crates/slot/tests/s32x_screen.rs        |   3 +-
+ crates/slot/tests/segacd_screen.rs      |   2 +-
+ crates/slot/tests/sgx_platform.rs       |   2 +-
+ crates/slot/tests/sms_region.rs         |   4 +-
+ crates/slot/tests/tg16_screen.rs        |   2 +-
+ crates/slot/tests/vb_screen.rs          |   3 +-
+ crates/slot/tests/wswan_screen.rs       |   2 +-
+ 24 files changed, 711 insertions(+), 105 deletions(-)
+ create mode 100644 crates/slot/src/app/retro_blending.rs
+ create mode 100644 crates/slot/src/retro_blending.rs
+ create mode 100644 crates/slot/tests/retro_blending.rs
+
+diff --git a/crates/slot-store/src/slot_state.rs b/crates/slot-store/src/slot_state.rs
+index e1e7070..6954488 100644
+--- a/crates/slot-store/src/slot_state.rs
++++ b/crates/slot-store/src/slot_state.rs
+@@ -401,8 +401,28 @@ impl Blending {
+ 
+     pub fn choices(core: Core) -> &'static [Blending] {
+         match core {
+-            Core::Mgba | Core::Gpsp | Core::Gambatte => &Blending::ALL,
+-            _ => &[],
++            // Frame Blending runs on the GPU since slot 1.16, so the added shelves' cores offer it too (ADR 0113).
++            Core::Mgba
++            | Core::Gpsp
++            | Core::Gambatte
++            | Core::Fceumm
++            | Core::Snes9x
++            | Core::Nestopia
++            | Core::Snes9x2005Plus
++            | Core::GenesisPlusGx
++            | Core::PcsxRearmed
++            | Core::MednafenPceFast
++            | Core::MednafenSupergrafx
++            | Core::MednafenWswan
++            | Core::MednafenLynx
++            | Core::MednafenNgp
++            | Core::Picodrive
++            | Core::Stella2014
++            | Core::Prosystem
++            | Core::MednafenVb
++            | Core::Fake08
++            | Core::Fbneo
++            | Core::Neocd => &Blending::ALL,
+             #[cfg(feature = "nds")]
+             Core::Dsperate => &[Blending::Off],
+         }
+diff --git a/crates/slot-ui/src/quick_menu.rs b/crates/slot-ui/src/quick_menu.rs
+index efc7eb4..5270604 100644
+--- a/crates/slot-ui/src/quick_menu.rs
++++ b/crates/slot-ui/src/quick_menu.rs
+@@ -265,6 +265,29 @@ pub enum QuickRow {
+     PcecdScale,
+     NeocdScale,
+     SegaCdScale,
++    NesBlending,
++    SnesBlending,
++    GgBlending,
++    SmsBlending,
++    MdBlending,
++    Ps1Blending,
++    Tg16Blending,
++    WsBlending,
++    LynxBlending,
++    NgpBlending,
++    S32xBlending,
++    A2600Blending,
++    A7800Blending,
++    VbBlending,
++    NeoGeoBlending,
++    FdsBlending,
++    Cps1Blending,
++    Pico8Blending,
++    Cps2Blending,
++    SgxBlending,
++    PcecdBlending,
++    NeocdBlending,
++    SegaCdBlending,
+     GbaOverlay,
+     GbOverlay,
+     GbcOverlay,
+@@ -274,7 +297,7 @@ pub enum QuickRow {
+ }
+ 
+ impl QuickRow {
+-    pub const ALL: [QuickRow; 260 + cfg!(feature = "nds") as usize] = [
++    pub const ALL: [QuickRow; 283 + cfg!(feature = "nds") as usize] = [
+         QuickRow::FastForward,
+         QuickRow::FastForwardSound,
+         QuickRow::Screen,
+@@ -531,6 +554,29 @@ impl QuickRow {
+         QuickRow::PcecdScale,
+         QuickRow::NeocdScale,
+         QuickRow::SegaCdScale,
++        QuickRow::NesBlending,
++        QuickRow::SnesBlending,
++        QuickRow::GgBlending,
++        QuickRow::SmsBlending,
++        QuickRow::MdBlending,
++        QuickRow::Ps1Blending,
++        QuickRow::Tg16Blending,
++        QuickRow::WsBlending,
++        QuickRow::LynxBlending,
++        QuickRow::NgpBlending,
++        QuickRow::S32xBlending,
++        QuickRow::A2600Blending,
++        QuickRow::A7800Blending,
++        QuickRow::VbBlending,
++        QuickRow::NeoGeoBlending,
++        QuickRow::FdsBlending,
++        QuickRow::Cps1Blending,
++        QuickRow::Pico8Blending,
++        QuickRow::Cps2Blending,
++        QuickRow::SgxBlending,
++        QuickRow::PcecdBlending,
++        QuickRow::NeocdBlending,
++        QuickRow::SegaCdBlending,
+         QuickRow::GbaOverlay,
+         QuickRow::GbOverlay,
+         QuickRow::GbcOverlay,
+@@ -899,47 +945,62 @@ impl QuickRow {
+             QuickRow::NesShader
+             | QuickRow::NesPicture
+             | QuickRow::NesScale
++            | QuickRow::NesBlending
+             | QuickRow::NesPalSpeed => &QuickRow::SCREEN_NES,
+             QuickRow::SnesShader
+             | QuickRow::SnesPicture
+             | QuickRow::SnesScale
++            | QuickRow::SnesBlending
+             | QuickRow::SnesPalSpeed => &QuickRow::SCREEN_SNES,
+-            QuickRow::GgShader | QuickRow::GgPicture | QuickRow::GgScale => &QuickRow::SCREEN_GG,
++            QuickRow::GgShader | QuickRow::GgPicture | QuickRow::GgScale | QuickRow::GgBlending => {
++                &QuickRow::SCREEN_GG
++            }
+             QuickRow::SmsShader
+             | QuickRow::SmsPicture
+             | QuickRow::SmsScale
++            | QuickRow::SmsBlending
+             | QuickRow::SmsPalSpeed
+             | QuickRow::SmsRegion => &QuickRow::SCREEN_SMS,
+-            QuickRow::MdShader | QuickRow::MdPicture | QuickRow::MdScale | QuickRow::MdPalSpeed => {
+-                &QuickRow::SCREEN_MD
+-            }
++            QuickRow::MdShader
++            | QuickRow::MdPicture
++            | QuickRow::MdScale
++            | QuickRow::MdBlending
++            | QuickRow::MdPalSpeed => &QuickRow::SCREEN_MD,
+             QuickRow::Ps1Shader
+             | QuickRow::Ps1Picture
+             | QuickRow::Ps1Scale
++            | QuickRow::Ps1Blending
+             | QuickRow::Ps1PalSpeed => &QuickRow::SCREEN_PS1,
+-            QuickRow::Tg16Shader | QuickRow::Tg16Picture | QuickRow::Tg16Scale => {
+-                &QuickRow::SCREEN_TG16
+-            }
+-            QuickRow::WsShader | QuickRow::WsPicture | QuickRow::WsScale | QuickRow::WsRefresh => {
+-                &QuickRow::SCREEN_WS
+-            }
++            QuickRow::Tg16Shader
++            | QuickRow::Tg16Picture
++            | QuickRow::Tg16Scale
++            | QuickRow::Tg16Blending => &QuickRow::SCREEN_TG16,
++            QuickRow::WsShader
++            | QuickRow::WsPicture
++            | QuickRow::WsScale
++            | QuickRow::WsBlending
++            | QuickRow::WsRefresh => &QuickRow::SCREEN_WS,
+             QuickRow::LynxShader
+             | QuickRow::LynxPicture
+             | QuickRow::LynxScale
++            | QuickRow::LynxBlending
+             | QuickRow::LynxSpeed
+             | QuickRow::LynxFlip => &QuickRow::SCREEN_LYNX,
+-            QuickRow::NgpShader | QuickRow::NgpPicture | QuickRow::NgpScale => {
+-                &QuickRow::SCREEN_NGP
+-            }
++            QuickRow::NgpShader
++            | QuickRow::NgpPicture
++            | QuickRow::NgpScale
++            | QuickRow::NgpBlending => &QuickRow::SCREEN_NGP,
+             QuickRow::S32xShader
+             | QuickRow::S32xPicture
+             | QuickRow::S32xScale
++            | QuickRow::S32xBlending
+             | QuickRow::S32xPalSpeed
+             | QuickRow::S32xRenderer
+             | QuickRow::S32xSoundRate => &QuickRow::SCREEN_S32X,
+             QuickRow::A2600Shader
+             | QuickRow::A2600Picture
+             | QuickRow::A2600Scale
++            | QuickRow::A2600Blending
+             | QuickRow::A2600PalSpeed
+             | QuickRow::A2600LeftDifficulty
+             | QuickRow::A2600RightDifficulty
+@@ -947,6 +1008,7 @@ impl QuickRow {
+             QuickRow::A7800Shader
+             | QuickRow::A7800Picture
+             | QuickRow::A7800Scale
++            | QuickRow::A7800Blending
+             | QuickRow::A7800PalSpeed
+             | QuickRow::A7800LeftDifficulty
+             | QuickRow::A7800RightDifficulty
+@@ -954,39 +1016,50 @@ impl QuickRow {
+             QuickRow::VbShader
+             | QuickRow::VbPicture
+             | QuickRow::VbScale
++            | QuickRow::VbBlending
+             | QuickRow::VbSpeed
+             | QuickRow::VbPalette
+             | QuickRow::VbRightPad => &QuickRow::SCREEN_VB,
+-            QuickRow::NeoGeoShader | QuickRow::NeoGeoPicture | QuickRow::NeoGeoScale => {
+-                &QuickRow::SCREEN_NEOGEO
+-            }
+-            QuickRow::FdsShader | QuickRow::FdsPicture | QuickRow::FdsScale => {
+-                &QuickRow::SCREEN_FDS
+-            }
+-            QuickRow::Pico8Shader | QuickRow::Pico8Picture | QuickRow::Pico8Scale => {
+-                &QuickRow::SCREEN_PICO8
+-            }
++            QuickRow::NeoGeoShader
++            | QuickRow::NeoGeoPicture
++            | QuickRow::NeoGeoScale
++            | QuickRow::NeoGeoBlending => &QuickRow::SCREEN_NEOGEO,
++            QuickRow::FdsShader
++            | QuickRow::FdsPicture
++            | QuickRow::FdsScale
++            | QuickRow::FdsBlending => &QuickRow::SCREEN_FDS,
++            QuickRow::Pico8Shader
++            | QuickRow::Pico8Picture
++            | QuickRow::Pico8Scale
++            | QuickRow::Pico8Blending => &QuickRow::SCREEN_PICO8,
+             QuickRow::Cps1Shader
+             | QuickRow::Cps1Picture
+             | QuickRow::Cps1Scale
++            | QuickRow::Cps1Blending
+             | QuickRow::Cps1Rotation => &QuickRow::SCREEN_CPS1,
+             QuickRow::Cps2Shader
+             | QuickRow::Cps2Picture
+             | QuickRow::Cps2Scale
++            | QuickRow::Cps2Blending
+             | QuickRow::Cps2Rotation => &QuickRow::SCREEN_CPS2,
+-            QuickRow::SgxShader | QuickRow::SgxPicture | QuickRow::SgxScale | QuickRow::SgxPad => {
+-                &QuickRow::SCREEN_SGX
+-            }
+-            QuickRow::PcecdShader | QuickRow::PcecdPicture | QuickRow::PcecdScale => {
+-                &QuickRow::SCREEN_PCECD
+-            }
++            QuickRow::SgxShader
++            | QuickRow::SgxPicture
++            | QuickRow::SgxScale
++            | QuickRow::SgxBlending
++            | QuickRow::SgxPad => &QuickRow::SCREEN_SGX,
++            QuickRow::PcecdShader
++            | QuickRow::PcecdPicture
++            | QuickRow::PcecdScale
++            | QuickRow::PcecdBlending => &QuickRow::SCREEN_PCECD,
+             QuickRow::NeocdShader
+             | QuickRow::NeocdPicture
+             | QuickRow::NeocdScale
++            | QuickRow::NeocdBlending
+             | QuickRow::NeocdBios => &QuickRow::SCREEN_NEOCD,
+             QuickRow::SegaCdShader
+             | QuickRow::SegaCdPicture
+             | QuickRow::SegaCdScale
++            | QuickRow::SegaCdBlending
+             | QuickRow::SegaCdPalSpeed => &QuickRow::SCREEN_SEGACD,
+             _ => &QuickRow::MAIN,
+         }
+@@ -1014,49 +1087,62 @@ impl QuickRow {
+             QuickRow::NesShader
+             | QuickRow::NesPicture
+             | QuickRow::NesScale
++            | QuickRow::NesBlending
+             | QuickRow::NesPalSpeed => Some(QuickRow::ScreenNes),
+             QuickRow::SnesShader
+             | QuickRow::SnesPicture
+             | QuickRow::SnesScale
++            | QuickRow::SnesBlending
+             | QuickRow::SnesPalSpeed => Some(QuickRow::ScreenSnes),
+-            QuickRow::GgShader | QuickRow::GgPicture | QuickRow::GgScale => {
++            QuickRow::GgShader | QuickRow::GgPicture | QuickRow::GgScale | QuickRow::GgBlending => {
+                 Some(QuickRow::ScreenGg)
+             }
+             QuickRow::SmsShader
+             | QuickRow::SmsPicture
+             | QuickRow::SmsScale
++            | QuickRow::SmsBlending
+             | QuickRow::SmsPalSpeed
+             | QuickRow::SmsRegion => Some(QuickRow::ScreenSms),
+-            QuickRow::MdShader | QuickRow::MdPicture | QuickRow::MdScale | QuickRow::MdPalSpeed => {
+-                Some(QuickRow::ScreenMd)
+-            }
++            QuickRow::MdShader
++            | QuickRow::MdPicture
++            | QuickRow::MdScale
++            | QuickRow::MdBlending
++            | QuickRow::MdPalSpeed => Some(QuickRow::ScreenMd),
+             QuickRow::Ps1Shader
+             | QuickRow::Ps1Picture
+             | QuickRow::Ps1Scale
++            | QuickRow::Ps1Blending
+             | QuickRow::Ps1PalSpeed => Some(QuickRow::ScreenPs1),
+-            QuickRow::Tg16Shader | QuickRow::Tg16Picture | QuickRow::Tg16Scale => {
+-                Some(QuickRow::ScreenTg16)
+-            }
+-            QuickRow::WsShader | QuickRow::WsPicture | QuickRow::WsScale | QuickRow::WsRefresh => {
+-                Some(QuickRow::ScreenWs)
+-            }
++            QuickRow::Tg16Shader
++            | QuickRow::Tg16Picture
++            | QuickRow::Tg16Scale
++            | QuickRow::Tg16Blending => Some(QuickRow::ScreenTg16),
++            QuickRow::WsShader
++            | QuickRow::WsPicture
++            | QuickRow::WsScale
++            | QuickRow::WsBlending
++            | QuickRow::WsRefresh => Some(QuickRow::ScreenWs),
+             QuickRow::LynxShader
+             | QuickRow::LynxPicture
+             | QuickRow::LynxScale
++            | QuickRow::LynxBlending
+             | QuickRow::LynxSpeed
+             | QuickRow::LynxFlip => Some(QuickRow::ScreenLynx),
+-            QuickRow::NgpShader | QuickRow::NgpPicture | QuickRow::NgpScale => {
+-                Some(QuickRow::ScreenNgp)
+-            }
++            QuickRow::NgpShader
++            | QuickRow::NgpPicture
++            | QuickRow::NgpScale
++            | QuickRow::NgpBlending => Some(QuickRow::ScreenNgp),
+             QuickRow::S32xShader
+             | QuickRow::S32xPicture
+             | QuickRow::S32xScale
++            | QuickRow::S32xBlending
+             | QuickRow::S32xPalSpeed
+             | QuickRow::S32xRenderer
+             | QuickRow::S32xSoundRate => Some(QuickRow::ScreenS32x),
+             QuickRow::A2600Shader
+             | QuickRow::A2600Picture
+             | QuickRow::A2600Scale
++            | QuickRow::A2600Blending
+             | QuickRow::A2600PalSpeed
+             | QuickRow::A2600LeftDifficulty
+             | QuickRow::A2600RightDifficulty
+@@ -1064,6 +1150,7 @@ impl QuickRow {
+             QuickRow::A7800Shader
+             | QuickRow::A7800Picture
+             | QuickRow::A7800Scale
++            | QuickRow::A7800Blending
+             | QuickRow::A7800PalSpeed
+             | QuickRow::A7800LeftDifficulty
+             | QuickRow::A7800RightDifficulty
+@@ -1071,39 +1158,50 @@ impl QuickRow {
+             QuickRow::VbShader
+             | QuickRow::VbPicture
+             | QuickRow::VbScale
++            | QuickRow::VbBlending
+             | QuickRow::VbSpeed
+             | QuickRow::VbPalette
+             | QuickRow::VbRightPad => Some(QuickRow::ScreenVb),
+-            QuickRow::NeoGeoShader | QuickRow::NeoGeoPicture | QuickRow::NeoGeoScale => {
+-                Some(QuickRow::ScreenNeoGeo)
+-            }
+-            QuickRow::FdsShader | QuickRow::FdsPicture | QuickRow::FdsScale => {
+-                Some(QuickRow::ScreenFds)
+-            }
+-            QuickRow::Pico8Shader | QuickRow::Pico8Picture | QuickRow::Pico8Scale => {
+-                Some(QuickRow::ScreenPico8)
+-            }
++            QuickRow::NeoGeoShader
++            | QuickRow::NeoGeoPicture
++            | QuickRow::NeoGeoScale
++            | QuickRow::NeoGeoBlending => Some(QuickRow::ScreenNeoGeo),
++            QuickRow::FdsShader
++            | QuickRow::FdsPicture
++            | QuickRow::FdsScale
++            | QuickRow::FdsBlending => Some(QuickRow::ScreenFds),
++            QuickRow::Pico8Shader
++            | QuickRow::Pico8Picture
++            | QuickRow::Pico8Scale
++            | QuickRow::Pico8Blending => Some(QuickRow::ScreenPico8),
+             QuickRow::Cps1Shader
+             | QuickRow::Cps1Picture
+             | QuickRow::Cps1Scale
++            | QuickRow::Cps1Blending
+             | QuickRow::Cps1Rotation => Some(QuickRow::ScreenCps1),
+             QuickRow::Cps2Shader
+             | QuickRow::Cps2Picture
+             | QuickRow::Cps2Scale
++            | QuickRow::Cps2Blending
+             | QuickRow::Cps2Rotation => Some(QuickRow::ScreenCps2),
+-            QuickRow::SgxShader | QuickRow::SgxPicture | QuickRow::SgxScale | QuickRow::SgxPad => {
+-                Some(QuickRow::ScreenSgx)
+-            }
+-            QuickRow::PcecdShader | QuickRow::PcecdPicture | QuickRow::PcecdScale => {
+-                Some(QuickRow::ScreenPcecd)
+-            }
++            QuickRow::SgxShader
++            | QuickRow::SgxPicture
++            | QuickRow::SgxScale
++            | QuickRow::SgxBlending
++            | QuickRow::SgxPad => Some(QuickRow::ScreenSgx),
++            QuickRow::PcecdShader
++            | QuickRow::PcecdPicture
++            | QuickRow::PcecdScale
++            | QuickRow::PcecdBlending => Some(QuickRow::ScreenPcecd),
+             QuickRow::NeocdShader
+             | QuickRow::NeocdPicture
+             | QuickRow::NeocdScale
++            | QuickRow::NeocdBlending
+             | QuickRow::NeocdBios => Some(QuickRow::ScreenNeocd),
+             QuickRow::SegaCdShader
+             | QuickRow::SegaCdPicture
+             | QuickRow::SegaCdScale
++            | QuickRow::SegaCdBlending
+             | QuickRow::SegaCdPalSpeed => Some(QuickRow::ScreenSegaCd),
+             QuickRow::CollPrev => Some(QuickRow::ControlsCollections),
+             QuickRow::ControlsCollections => Some(QuickRow::Controls),
+@@ -1345,6 +1443,29 @@ impl QuickRow {
+             QuickRow::GbaBlending
+             | QuickRow::GbcBlending
+             | QuickRow::GbBlending
++            | QuickRow::NesBlending
++            | QuickRow::SnesBlending
++            | QuickRow::GgBlending
++            | QuickRow::SmsBlending
++            | QuickRow::MdBlending
++            | QuickRow::Ps1Blending
++            | QuickRow::Tg16Blending
++            | QuickRow::WsBlending
++            | QuickRow::LynxBlending
++            | QuickRow::NgpBlending
++            | QuickRow::S32xBlending
++            | QuickRow::A2600Blending
++            | QuickRow::A7800Blending
++            | QuickRow::VbBlending
++            | QuickRow::NeoGeoBlending
++            | QuickRow::FdsBlending
++            | QuickRow::Cps1Blending
++            | QuickRow::Pico8Blending
++            | QuickRow::Cps2Blending
++            | QuickRow::SgxBlending
++            | QuickRow::PcecdBlending
++            | QuickRow::NeocdBlending
++            | QuickRow::SegaCdBlending
+             | QuickRow::Blending => "Frame Blending",
+             QuickRow::GbaBezel => "Bezel",
+             QuickRow::Bezel => "Bezel",
+diff --git a/crates/slot-ui/src/quick_retro.rs b/crates/slot-ui/src/quick_retro.rs
+index a8ba869..86635ad 100644
+--- a/crates/slot-ui/src/quick_retro.rs
++++ b/crates/slot-ui/src/quick_retro.rs
+@@ -3,71 +3,85 @@ use crate::toast::Toast;
+ use slot_store::RetroShader;
+ 
+ impl QuickRow {
+-    pub const SCREEN_NES: [QuickRow; 4] = [
++    pub const SCREEN_NES: [QuickRow; 5] = [
+         QuickRow::NesShader,
+         QuickRow::NesPicture,
+         QuickRow::NesPalSpeed,
+         QuickRow::NesScale,
++        QuickRow::NesBlending,
+     ];
+-    pub const SCREEN_SNES: [QuickRow; 4] = [
++    pub const SCREEN_SNES: [QuickRow; 5] = [
+         QuickRow::SnesShader,
+         QuickRow::SnesPicture,
+         QuickRow::SnesPalSpeed,
+         QuickRow::SnesScale,
++        QuickRow::SnesBlending,
+     ];
+-    pub const SCREEN_GG: [QuickRow; 3] =
+-        [QuickRow::GgShader, QuickRow::GgPicture, QuickRow::GgScale];
+-    pub const SCREEN_SMS: [QuickRow; 5] = [
++    pub const SCREEN_GG: [QuickRow; 4] = [
++        QuickRow::GgShader,
++        QuickRow::GgPicture,
++        QuickRow::GgScale,
++        QuickRow::GgBlending,
++    ];
++    pub const SCREEN_SMS: [QuickRow; 6] = [
+         QuickRow::SmsShader,
+         QuickRow::SmsPicture,
+         QuickRow::SmsPalSpeed,
+         QuickRow::SmsRegion,
+         QuickRow::SmsScale,
++        QuickRow::SmsBlending,
+     ];
+-    pub const SCREEN_MD: [QuickRow; 4] = [
++    pub const SCREEN_MD: [QuickRow; 5] = [
+         QuickRow::MdShader,
+         QuickRow::MdPicture,
+         QuickRow::MdPalSpeed,
+         QuickRow::MdScale,
++        QuickRow::MdBlending,
+     ];
+-    pub const SCREEN_PS1: [QuickRow; 4] = [
++    pub const SCREEN_PS1: [QuickRow; 5] = [
+         QuickRow::Ps1Shader,
+         QuickRow::Ps1Picture,
+         QuickRow::Ps1PalSpeed,
+         QuickRow::Ps1Scale,
++        QuickRow::Ps1Blending,
+     ];
+-    pub const SCREEN_TG16: [QuickRow; 3] = [
++    pub const SCREEN_TG16: [QuickRow; 4] = [
+         QuickRow::Tg16Shader,
+         QuickRow::Tg16Picture,
+         QuickRow::Tg16Scale,
++        QuickRow::Tg16Blending,
+     ];
+-    pub const SCREEN_WS: [QuickRow; 4] = [
++    pub const SCREEN_WS: [QuickRow; 5] = [
+         QuickRow::WsShader,
+         QuickRow::WsPicture,
+         QuickRow::WsRefresh,
+         QuickRow::WsScale,
++        QuickRow::WsBlending,
+     ];
+-    pub const SCREEN_LYNX: [QuickRow; 5] = [
++    pub const SCREEN_LYNX: [QuickRow; 6] = [
+         QuickRow::LynxShader,
+         QuickRow::LynxPicture,
+         QuickRow::LynxSpeed,
+         QuickRow::LynxFlip,
+         QuickRow::LynxScale,
++        QuickRow::LynxBlending,
+     ];
+-    pub const SCREEN_NGP: [QuickRow; 3] = [
++    pub const SCREEN_NGP: [QuickRow; 4] = [
+         QuickRow::NgpShader,
+         QuickRow::NgpPicture,
+         QuickRow::NgpScale,
++        QuickRow::NgpBlending,
+     ];
+-    pub const SCREEN_S32X: [QuickRow; 6] = [
++    pub const SCREEN_S32X: [QuickRow; 7] = [
+         QuickRow::S32xShader,
+         QuickRow::S32xPicture,
+         QuickRow::S32xPalSpeed,
+         QuickRow::S32xRenderer,
+         QuickRow::S32xSoundRate,
+         QuickRow::S32xScale,
++        QuickRow::S32xBlending,
+     ];
+-    pub const SCREEN_A2600: [QuickRow; 7] = [
++    pub const SCREEN_A2600: [QuickRow; 8] = [
+         QuickRow::A2600Shader,
+         QuickRow::A2600Picture,
+         QuickRow::A2600PalSpeed,
+@@ -75,8 +89,9 @@ impl QuickRow {
+         QuickRow::A2600RightDifficulty,
+         QuickRow::A2600TvType,
+         QuickRow::A2600Scale,
++        QuickRow::A2600Blending,
+     ];
+-    pub const SCREEN_A7800: [QuickRow; 7] = [
++    pub const SCREEN_A7800: [QuickRow; 8] = [
+         QuickRow::A7800Shader,
+         QuickRow::A7800Picture,
+         QuickRow::A7800PalSpeed,
+@@ -84,64 +99,75 @@ impl QuickRow {
+         QuickRow::A7800RightDifficulty,
+         QuickRow::A7800Bios,
+         QuickRow::A7800Scale,
++        QuickRow::A7800Blending,
+     ];
+-    pub const SCREEN_VB: [QuickRow; 6] = [
++    pub const SCREEN_VB: [QuickRow; 7] = [
+         QuickRow::VbShader,
+         QuickRow::VbPicture,
+         QuickRow::VbSpeed,
+         QuickRow::VbPalette,
+         QuickRow::VbRightPad,
+         QuickRow::VbScale,
++        QuickRow::VbBlending,
+     ];
+-    pub const SCREEN_NEOGEO: [QuickRow; 3] = [
++    pub const SCREEN_NEOGEO: [QuickRow; 4] = [
+         QuickRow::NeoGeoShader,
+         QuickRow::NeoGeoPicture,
+         QuickRow::NeoGeoScale,
++        QuickRow::NeoGeoBlending,
+     ];
+-    pub const SCREEN_FDS: [QuickRow; 3] = [
++    pub const SCREEN_FDS: [QuickRow; 4] = [
+         QuickRow::FdsShader,
+         QuickRow::FdsPicture,
+         QuickRow::FdsScale,
++        QuickRow::FdsBlending,
+     ];
+-    pub const SCREEN_CPS1: [QuickRow; 4] = [
++    pub const SCREEN_CPS1: [QuickRow; 5] = [
+         QuickRow::Cps1Shader,
+         QuickRow::Cps1Picture,
+         QuickRow::Cps1Rotation,
+         QuickRow::Cps1Scale,
++        QuickRow::Cps1Blending,
+     ];
+-    pub const SCREEN_PICO8: [QuickRow; 3] = [
++    pub const SCREEN_PICO8: [QuickRow; 4] = [
+         QuickRow::Pico8Shader,
+         QuickRow::Pico8Picture,
+         QuickRow::Pico8Scale,
++        QuickRow::Pico8Blending,
+     ];
+-    pub const SCREEN_CPS2: [QuickRow; 4] = [
++    pub const SCREEN_CPS2: [QuickRow; 5] = [
+         QuickRow::Cps2Shader,
+         QuickRow::Cps2Picture,
+         QuickRow::Cps2Rotation,
+         QuickRow::Cps2Scale,
++        QuickRow::Cps2Blending,
+     ];
+-    pub const SCREEN_SGX: [QuickRow; 4] = [
++    pub const SCREEN_SGX: [QuickRow; 5] = [
+         QuickRow::SgxShader,
+         QuickRow::SgxPicture,
+         QuickRow::SgxPad,
+         QuickRow::SgxScale,
++        QuickRow::SgxBlending,
+     ];
+-    pub const SCREEN_PCECD: [QuickRow; 3] = [
++    pub const SCREEN_PCECD: [QuickRow; 4] = [
+         QuickRow::PcecdShader,
+         QuickRow::PcecdPicture,
+         QuickRow::PcecdScale,
++        QuickRow::PcecdBlending,
+     ];
+-    pub const SCREEN_NEOCD: [QuickRow; 4] = [
++    pub const SCREEN_NEOCD: [QuickRow; 5] = [
+         QuickRow::NeocdShader,
+         QuickRow::NeocdPicture,
+         QuickRow::NeocdBios,
+         QuickRow::NeocdScale,
++        QuickRow::NeocdBlending,
+     ];
+-    pub const SCREEN_SEGACD: [QuickRow; 4] = [
++    pub const SCREEN_SEGACD: [QuickRow; 5] = [
+         QuickRow::SegaCdShader,
+         QuickRow::SegaCdPicture,
+         QuickRow::SegaCdPalSpeed,
+         QuickRow::SegaCdScale,
++        QuickRow::SegaCdBlending,
+     ];
+ }
+ 
+diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
+index 0e431f9..fb550d4 100644
+--- a/crates/slot/src/app.rs
++++ b/crates/slot/src/app.rs
+@@ -6,6 +6,7 @@ mod lynx_bios;
+ mod neocd_bios;
+ mod pcecd_bios;
+ mod ps1_discs;
++mod retro_blending;
+ mod retro_scale;
+ mod segacd_bios;
+ mod shelf_order;
+@@ -968,6 +969,7 @@ pub struct App {
+     cpu_mode: crate::cpu_governor::CpuMode,
+     shelf_order: crate::shelf_order::ShelfOrder,
+     retro_scale: std::collections::HashMap<Platform, Scale>,
++    retro_blending: std::collections::HashMap<Platform, Blending>,
+     s32x_speed: crate::s32x_speed::S32xSpeed,
+     atari: crate::atari_switches::AtariSwitches,
+     vb_screen: crate::vb_screen::VbScreen,
+@@ -1422,6 +1424,7 @@ impl App {
+             cpu_mode: crate::cpu_governor::CpuMode::Performance,
+             shelf_order: crate::shelf_order::ShelfOrder::Classic,
+             retro_scale: std::collections::HashMap::new(),
++            retro_blending: std::collections::HashMap::new(),
+             s32x_speed: crate::s32x_speed::S32xSpeed::default(),
+             atari: crate::atari_switches::AtariSwitches::default(),
+             vb_screen: crate::vb_screen::VbScreen::default(),
+@@ -1449,6 +1452,7 @@ impl App {
+         let mut app = App::new(carts);
+         app.read_shelf_order(root);
+         app.read_retro_scale(root);
++        app.read_retro_blending(root);
+         app.root = Some(root.to_path_buf());
+         app.loading = loading;
+         app.state = read_slot_state(root);
+@@ -3127,6 +3131,43 @@ impl App {
+             QuickRow::GbcBlending => Some(blending_value(self.state.blending_gbc)),
+             QuickRow::GbBlending => Some(blending_value(self.state.blending_gb)),
+             QuickRow::Blending => Some(blending_value(self.blending_in_play())),
++            QuickRow::NesBlending => Some(blending_value(self.retro_blending_of(Platform::Nes))),
++            QuickRow::SnesBlending => Some(blending_value(self.retro_blending_of(Platform::Snes))),
++            QuickRow::GgBlending => Some(blending_value(self.retro_blending_of(Platform::Gg))),
++            QuickRow::SmsBlending => Some(blending_value(self.retro_blending_of(Platform::Sms))),
++            QuickRow::MdBlending => Some(blending_value(self.retro_blending_of(Platform::Md))),
++            QuickRow::Ps1Blending => Some(blending_value(self.retro_blending_of(Platform::Ps1))),
++            QuickRow::Tg16Blending => Some(blending_value(self.retro_blending_of(Platform::Tg16))),
++            QuickRow::WsBlending => Some(blending_value(self.retro_blending_of(Platform::Ws))),
++            QuickRow::LynxBlending => Some(blending_value(self.retro_blending_of(Platform::Lynx))),
++            QuickRow::NgpBlending => Some(blending_value(self.retro_blending_of(Platform::Ngp))),
++            QuickRow::S32xBlending => Some(blending_value(self.retro_blending_of(Platform::S32x))),
++            QuickRow::A2600Blending => {
++                Some(blending_value(self.retro_blending_of(Platform::A2600)))
++            }
++            QuickRow::A7800Blending => {
++                Some(blending_value(self.retro_blending_of(Platform::A7800)))
++            }
++            QuickRow::VbBlending => Some(blending_value(self.retro_blending_of(Platform::Vb))),
++            QuickRow::NeoGeoBlending => {
++                Some(blending_value(self.retro_blending_of(Platform::NeoGeo)))
++            }
++            QuickRow::FdsBlending => Some(blending_value(self.retro_blending_of(Platform::Fds))),
++            QuickRow::Cps1Blending => Some(blending_value(self.retro_blending_of(Platform::Cps1))),
++            QuickRow::Pico8Blending => {
++                Some(blending_value(self.retro_blending_of(Platform::Pico8)))
++            }
++            QuickRow::Cps2Blending => Some(blending_value(self.retro_blending_of(Platform::Cps2))),
++            QuickRow::SgxBlending => Some(blending_value(self.retro_blending_of(Platform::Sgx))),
++            QuickRow::PcecdBlending => {
++                Some(blending_value(self.retro_blending_of(Platform::Pcecd)))
++            }
++            QuickRow::NeocdBlending => {
++                Some(blending_value(self.retro_blending_of(Platform::Neocd)))
++            }
++            QuickRow::SegaCdBlending => {
++                Some(blending_value(self.retro_blending_of(Platform::SegaCd)))
++            }
+             QuickRow::Brightness => Some(QuickValue::level(self.brightness_level())),
+             QuickRow::BlueLight => Some(match self.state.blue_light {
+                 0 => QuickValue::Off,
+@@ -5625,7 +5666,7 @@ impl App {
+             Platform::Nds => Blending::Off,
+             Platform::Gb => self.state.blending_gb,
+             Platform::Gbc => self.state.blending_gbc,
+-            _ => Blending::Off,
++            _ => self.retro_blending_of(platform),
+         }
+     }
+ 
+@@ -7294,6 +7335,29 @@ impl App {
+             | QuickRow::PcecdScale
+             | QuickRow::NeocdScale
+             | QuickRow::SegaCdScale
++            | QuickRow::NesBlending
++            | QuickRow::SnesBlending
++            | QuickRow::GgBlending
++            | QuickRow::SmsBlending
++            | QuickRow::MdBlending
++            | QuickRow::Ps1Blending
++            | QuickRow::Tg16Blending
++            | QuickRow::WsBlending
++            | QuickRow::LynxBlending
++            | QuickRow::NgpBlending
++            | QuickRow::S32xBlending
++            | QuickRow::A2600Blending
++            | QuickRow::A7800Blending
++            | QuickRow::VbBlending
++            | QuickRow::NeoGeoBlending
++            | QuickRow::FdsBlending
++            | QuickRow::Cps1Blending
++            | QuickRow::Pico8Blending
++            | QuickRow::Cps2Blending
++            | QuickRow::SgxBlending
++            | QuickRow::PcecdBlending
++            | QuickRow::NeocdBlending
++            | QuickRow::SegaCdBlending
+             | QuickRow::GbStretch
+             | QuickRow::GbcStretch
+             | QuickRow::GbaBlending
+@@ -7449,6 +7513,7 @@ impl App {
+             match self.playing_platform().hardware() {
+                 Platform::Gb => self.state.blending_gb = to,
+                 Platform::Gbc => self.state.blending_gbc = to,
++                p if !p.classic() => self.set_retro_blending(p, to),
+                 _ => self.state.blending_gba = to,
+             }
+             self.persist();
+@@ -7634,6 +7699,59 @@ impl App {
+             self.persist();
+             return;
+         }
++        if let QuickRow::NesBlending
++        | QuickRow::SnesBlending
++        | QuickRow::GgBlending
++        | QuickRow::SmsBlending
++        | QuickRow::MdBlending
++        | QuickRow::Ps1Blending
++        | QuickRow::Tg16Blending
++        | QuickRow::WsBlending
++        | QuickRow::LynxBlending
++        | QuickRow::NgpBlending
++        | QuickRow::S32xBlending
++        | QuickRow::A2600Blending
++        | QuickRow::A7800Blending
++        | QuickRow::VbBlending
++        | QuickRow::NeoGeoBlending
++        | QuickRow::FdsBlending
++        | QuickRow::Cps1Blending
++        | QuickRow::Pico8Blending
++        | QuickRow::Cps2Blending
++        | QuickRow::SgxBlending
++        | QuickRow::PcecdBlending
++        | QuickRow::NeocdBlending
++        | QuickRow::SegaCdBlending = row
++        {
++            let platform = match row {
++                QuickRow::NesBlending => Platform::Nes,
++                QuickRow::SnesBlending => Platform::Snes,
++                QuickRow::GgBlending => Platform::Gg,
++                QuickRow::SmsBlending => Platform::Sms,
++                QuickRow::MdBlending => Platform::Md,
++                QuickRow::Ps1Blending => Platform::Ps1,
++                QuickRow::Tg16Blending => Platform::Tg16,
++                QuickRow::WsBlending => Platform::Ws,
++                QuickRow::LynxBlending => Platform::Lynx,
++                QuickRow::NgpBlending => Platform::Ngp,
++                QuickRow::S32xBlending => Platform::S32x,
++                QuickRow::A2600Blending => Platform::A2600,
++                QuickRow::A7800Blending => Platform::A7800,
++                QuickRow::VbBlending => Platform::Vb,
++                QuickRow::NeoGeoBlending => Platform::NeoGeo,
++                QuickRow::FdsBlending => Platform::Fds,
++                QuickRow::Cps1Blending => Platform::Cps1,
++                QuickRow::Pico8Blending => Platform::Pico8,
++                QuickRow::Cps2Blending => Platform::Cps2,
++                QuickRow::SgxBlending => Platform::Sgx,
++                QuickRow::PcecdBlending => Platform::Pcecd,
++                QuickRow::NeocdBlending => Platform::Neocd,
++                _ => Platform::SegaCd,
++            };
++            let to = self.retro_blending_of(platform).step(&Blending::ALL, right);
++            self.set_retro_blending(platform, to);
++            return;
++        }
+         if let QuickRow::GbStretch | QuickRow::GbcStretch = row {
+             let platform = match row {
+                 QuickRow::GbStretch => Platform::Gb,
+@@ -7937,6 +8055,29 @@ impl App {
+             | QuickRow::PcecdScale
+             | QuickRow::NeocdScale
+             | QuickRow::SegaCdScale
++            | QuickRow::NesBlending
++            | QuickRow::SnesBlending
++            | QuickRow::GgBlending
++            | QuickRow::SmsBlending
++            | QuickRow::MdBlending
++            | QuickRow::Ps1Blending
++            | QuickRow::Tg16Blending
++            | QuickRow::WsBlending
++            | QuickRow::LynxBlending
++            | QuickRow::NgpBlending
++            | QuickRow::S32xBlending
++            | QuickRow::A2600Blending
++            | QuickRow::A7800Blending
++            | QuickRow::VbBlending
++            | QuickRow::NeoGeoBlending
++            | QuickRow::FdsBlending
++            | QuickRow::Cps1Blending
++            | QuickRow::Pico8Blending
++            | QuickRow::Cps2Blending
++            | QuickRow::SgxBlending
++            | QuickRow::PcecdBlending
++            | QuickRow::NeocdBlending
++            | QuickRow::SegaCdBlending
+             | QuickRow::GbStretch
+             | QuickRow::GbcStretch
+             | QuickRow::Blending
+diff --git a/crates/slot/src/app/retro_blending.rs b/crates/slot/src/app/retro_blending.rs
+new file mode 100644
+index 0000000..04f261b
+--- /dev/null
++++ b/crates/slot/src/app/retro_blending.rs
+@@ -0,0 +1,25 @@
++use std::path::Path;
++
++use slot_store::{Blending, Platform};
++
++use super::App;
++
++impl App {
++    pub(super) fn read_retro_blending(&mut self, root: &Path) {
++        self.retro_blending = crate::retro_blending::read(root);
++    }
++
++    pub(super) fn set_retro_blending(&mut self, platform: Platform, blending: Blending) {
++        self.retro_blending.insert(platform, blending);
++        if let Some(root) = &self.root {
++            crate::retro_blending::save(root, platform, blending, &self.card_writes);
++        }
++    }
++
++    pub(super) fn retro_blending_of(&self, platform: Platform) -> Blending {
++        self.retro_blending
++            .get(&platform)
++            .copied()
++            .unwrap_or(Blending::Off)
++    }
++}
+diff --git a/crates/slot/src/lib.rs b/crates/slot/src/lib.rs
+index 1d8d00d..9f5c0e9 100644
+--- a/crates/slot/src/lib.rs
++++ b/crates/slot/src/lib.rs
+@@ -79,6 +79,7 @@ pub mod prefetch;
+ pub mod print_scene;
+ pub mod ps1_load;
+ pub mod resample;
++pub mod retro_blending;
+ pub mod retro_quick;
+ pub mod retro_scale;
+ pub mod rewind;
+diff --git a/crates/slot/src/retro_blending.rs b/crates/slot/src/retro_blending.rs
+new file mode 100644
+index 0000000..271d07d
+--- /dev/null
++++ b/crates/slot/src/retro_blending.rs
+@@ -0,0 +1,39 @@
++use std::collections::HashMap;
++use std::path::Path;
++
++use slot_store::{ini, Blending, Platform};
++
++use crate::card_log::CardWrites;
++
++pub const RETRO_BLENDING_FILE: &str = "Config/retro_blending.txt";
++
++/// Frame Blending per added shelf, one `FOLDER=blending` line each, kept out of slot.state like the Scale rows'
++/// retro_scale.txt (ADR 0110, ADR 0113). A shelf with no line blends Off.
++pub fn read(root: &Path) -> HashMap<Platform, Blending> {
++    let mut out = HashMap::new();
++    for (key, value) in ini::read(root, RETRO_BLENDING_FILE) {
++        let platform = Platform::SHELVES
++            .into_iter()
++            .find(|p| !p.classic() && p.dir_name() == key);
++        match (platform, Blending::parse(&value)) {
++            (Some(platform), Some(blending)) => {
++                out.insert(platform, blending);
++            }
++            _ => eprintln!("slot: retro blending: ignoring {key}={value}"),
++        }
++    }
++    out
++}
++
++pub fn save(root: &Path, platform: Platform, blending: Blending, writes: &CardWrites) {
++    let written = ini::write(
++        root,
++        RETRO_BLENDING_FILE,
++        platform.dir_name(),
++        blending.key(),
++    );
++    if let Err(e) = &written {
++        eprintln!("slot: retro blending: could not write retro_blending.txt: {e}");
++    }
++    writes.wrote("retro_blending.txt", &written);
++}
+diff --git a/crates/slot/tests/arcade_screen.rs b/crates/slot/tests/arcade_screen.rs
+index c76a7f9..dcbe625 100644
+--- a/crates/slot/tests/arcade_screen.rs
++++ b/crates/slot/tests/arcade_screen.rs
+@@ -34,7 +34,8 @@ fn each_arcade_board_has_its_own_screen_section_after_the_virtual_boy() {
+         [
+             QuickRow::NeoGeoShader,
+             QuickRow::NeoGeoPicture,
+-            QuickRow::NeoGeoScale
++            QuickRow::NeoGeoScale,
++            QuickRow::NeoGeoBlending
+         ]
+     );
+     assert_eq!(
+@@ -43,7 +44,8 @@ fn each_arcade_board_has_its_own_screen_section_after_the_virtual_boy() {
+             QuickRow::Cps1Shader,
+             QuickRow::Cps1Picture,
+             QuickRow::Cps1Rotation,
+-            QuickRow::Cps1Scale
++            QuickRow::Cps1Scale,
++            QuickRow::Cps1Blending
+         ]
+     );
+     assert_eq!(QuickRow::Cps2Rotation.label(), "Vertical Games");
+diff --git a/crates/slot/tests/atari_screen.rs b/crates/slot/tests/atari_screen.rs
+index 13458f5..06675f8 100644
+--- a/crates/slot/tests/atari_screen.rs
++++ b/crates/slot/tests/atari_screen.rs
+@@ -58,7 +58,8 @@ fn the_atari_sections_follow_the_32x_in_the_screen_list_with_six_rows_each() {
+             "Left Difficulty",
+             "Right Difficulty",
+             "TV Type",
+-            "Scale"
++            "Scale",
++            "Frame Blending"
+         ]
+     );
+     assert_eq!(
+@@ -70,7 +71,8 @@ fn the_atari_sections_follow_the_32x_in_the_screen_list_with_six_rows_each() {
+             "Left Difficulty",
+             "Right Difficulty",
+             "BIOS",
+-            "Scale"
++            "Scale",
++            "Frame Blending"
+         ]
+     );
+     for (section, rows) in [
+diff --git a/crates/slot/tests/fds_screen.rs b/crates/slot/tests/fds_screen.rs
+index 99675e4..195ad5b 100644
+--- a/crates/slot/tests/fds_screen.rs
++++ b/crates/slot/tests/fds_screen.rs
+@@ -47,11 +47,11 @@ fn the_disk_system_follows_cps2_with_the_nes_rows_but_no_pal_speed() {
+     assert_eq!(QuickRow::ScreenFds.child(), Some(QuickRow::FdsShader));
+     assert_eq!(
+         QuickRow::SCREEN_FDS.map(QuickRow::label),
+-        ["Shader", "Picture", "Scale"]
++        ["Shader", "Picture", "Scale", "Frame Blending"]
+     );
+     assert_eq!(
+         QuickRow::SCREEN_NES.map(QuickRow::label),
+-        ["Shader", "Picture", "PAL Speed", "Scale"]
++        ["Shader", "Picture", "PAL Speed", "Scale", "Frame Blending"]
+     );
+     for row in QuickRow::SCREEN_FDS {
+         assert_eq!(row.parent(), Some(QuickRow::ScreenFds));
+diff --git a/crates/slot/tests/lynx_screen.rs b/crates/slot/tests/lynx_screen.rs
+index 4ad0f03..d6398e9 100644
+--- a/crates/slot/tests/lynx_screen.rs
++++ b/crates/slot/tests/lynx_screen.rs
+@@ -64,7 +64,8 @@ fn lynx_follows_wonderswan_in_the_screen_list_and_opens_its_own_section() {
+             QuickRow::LynxPicture,
+             QuickRow::LynxSpeed,
+             QuickRow::LynxFlip,
+-            QuickRow::LynxScale
++            QuickRow::LynxScale,
++            QuickRow::LynxBlending
+         ]
+     );
+     for row in QuickRow::SCREEN_LYNX {
+diff --git a/crates/slot/tests/ngp_screen.rs b/crates/slot/tests/ngp_screen.rs
+index 5a10968..92433d2 100644
+--- a/crates/slot/tests/ngp_screen.rs
++++ b/crates/slot/tests/ngp_screen.rs
+@@ -45,12 +45,13 @@ fn the_neogeo_pocket_follows_lynx_in_the_screen_list_with_a_shader_and_picture_s
+         [
+             QuickRow::NgpShader,
+             QuickRow::NgpPicture,
+-            QuickRow::NgpScale
++            QuickRow::NgpScale,
++            QuickRow::NgpBlending
+         ]
+     );
+     assert_eq!(
+         QuickRow::SCREEN_NGP.map(QuickRow::label),
+-        ["Shader", "Picture", "Scale"]
++        ["Shader", "Picture", "Scale", "Frame Blending"]
+     );
+     for row in QuickRow::SCREEN_NGP {
+         assert_eq!(row.parent(), Some(QuickRow::ScreenNgp));
+diff --git a/crates/slot/tests/pcecd_platform.rs b/crates/slot/tests/pcecd_platform.rs
+index 30bf683..700096e 100644
+--- a/crates/slot/tests/pcecd_platform.rs
++++ b/crates/slot/tests/pcecd_platform.rs
+@@ -130,7 +130,7 @@ fn the_pc_engine_cd_follows_the_supergrafx_in_the_screen_list_with_shader_and_pi
+     assert_eq!(QuickRow::ScreenPcecd.child(), Some(QuickRow::PcecdShader));
+     assert_eq!(
+         QuickRow::SCREEN_PCECD.map(QuickRow::label),
+-        ["Shader", "Picture", "Scale"]
++        ["Shader", "Picture", "Scale", "Frame Blending"]
+     );
+     for row in QuickRow::SCREEN_PCECD {
+         assert_eq!(row.parent(), Some(QuickRow::ScreenPcecd));
+diff --git a/crates/slot/tests/pico8_screen.rs b/crates/slot/tests/pico8_screen.rs
+index d3b3177..23153da 100644
+--- a/crates/slot/tests/pico8_screen.rs
++++ b/crates/slot/tests/pico8_screen.rs
+@@ -49,7 +49,7 @@ fn pico_8_has_a_screen_section_with_shader_and_picture_after_the_disk_system() {
+     assert_eq!(QuickRow::ScreenPico8.child(), Some(QuickRow::Pico8Shader));
+     assert_eq!(
+         QuickRow::SCREEN_PICO8.map(QuickRow::label),
+-        ["Shader", "Picture", "Scale"]
++        ["Shader", "Picture", "Scale", "Frame Blending"]
+     );
+     for row in QuickRow::SCREEN_PICO8 {
+         assert_eq!(row.parent(), Some(QuickRow::ScreenPico8));
+diff --git a/crates/slot/tests/ps1_screen.rs b/crates/slot/tests/ps1_screen.rs
+index 5557f3c..f8e6ddc 100644
+--- a/crates/slot/tests/ps1_screen.rs
++++ b/crates/slot/tests/ps1_screen.rs
+@@ -46,7 +46,8 @@ fn playstation_follows_mega_drive_in_the_screen_list_and_opens_its_own_section()
+             QuickRow::Ps1Shader,
+             QuickRow::Ps1Picture,
+             QuickRow::Ps1PalSpeed,
+-            QuickRow::Ps1Scale
++            QuickRow::Ps1Scale,
++            QuickRow::Ps1Blending
+         ]
+     );
+     for row in QuickRow::SCREEN_PS1 {
+diff --git a/crates/slot/tests/quick_retro_shader.rs b/crates/slot/tests/quick_retro_shader.rs
+index 7d5f20a..7eac22c 100644
+--- a/crates/slot/tests/quick_retro_shader.rs
++++ b/crates/slot/tests/quick_retro_shader.rs
+@@ -135,10 +135,16 @@ fn the_nes_and_snes_pages_hold_shader_picture_and_pal_speed_rows_and_back_out_to
+             "{console:?}"
+         );
+         press(&mut app, Btn::Down);
+-        // Scale closes the page where this panel gives the shelf more than one choice, and hides otherwise.
++        // Scale follows where this panel gives the shelf more than one choice, and hides otherwise.
+         if app.quick_menu().map(QuickRow::label) == Some("Scale") {
+             press(&mut app, Btn::Down);
+         }
++        assert_eq!(
++            app.quick_menu().map(QuickRow::label),
++            Some("Frame Blending"),
++            "{console:?}"
++        );
++        press(&mut app, Btn::Down);
+         assert_eq!(app.quick_menu(), Some(row), "{console:?}");
+         press(&mut app, Btn::B);
+         assert_eq!(app.quick_menu(), Some(console), "{console:?}");
+diff --git a/crates/slot/tests/retro_blending.rs b/crates/slot/tests/retro_blending.rs
+new file mode 100644
+index 0000000..0a1d6e5
+--- /dev/null
++++ b/crates/slot/tests/retro_blending.rs
+@@ -0,0 +1,218 @@
++//! Frame Blending on the added shelves (ADR 0113): upstream's Frame Blending row, one per shelf, saved in its own
++//! file like the Scale rows (ADR 0110).
++
++mod common;
++
++use common::{app_booting_at, tmp_root_with_carts, CLOCK_IS_SET};
++use slot::app::{App, Phase};
++use slot_input::{Action, Btn};
++use slot_store::{write_slot_state, Blending, Platform, SlotState};
++use slot_ui::{QuickRow, QuickValue};
++use tempfile::TempDir;
++
++const PAGES: [(Platform, QuickRow, QuickRow); 23] = [
++    (Platform::Nes, QuickRow::NesBlending, QuickRow::ScreenNes),
++    (Platform::Snes, QuickRow::SnesBlending, QuickRow::ScreenSnes),
++    (Platform::Gg, QuickRow::GgBlending, QuickRow::ScreenGg),
++    (Platform::Sms, QuickRow::SmsBlending, QuickRow::ScreenSms),
++    (Platform::Md, QuickRow::MdBlending, QuickRow::ScreenMd),
++    (Platform::Ps1, QuickRow::Ps1Blending, QuickRow::ScreenPs1),
++    (Platform::Tg16, QuickRow::Tg16Blending, QuickRow::ScreenTg16),
++    (Platform::Ws, QuickRow::WsBlending, QuickRow::ScreenWs),
++    (Platform::Lynx, QuickRow::LynxBlending, QuickRow::ScreenLynx),
++    (Platform::Ngp, QuickRow::NgpBlending, QuickRow::ScreenNgp),
++    (Platform::S32x, QuickRow::S32xBlending, QuickRow::ScreenS32x),
++    (
++        Platform::A2600,
++        QuickRow::A2600Blending,
++        QuickRow::ScreenA2600,
++    ),
++    (
++        Platform::A7800,
++        QuickRow::A7800Blending,
++        QuickRow::ScreenA7800,
++    ),
++    (Platform::Vb, QuickRow::VbBlending, QuickRow::ScreenVb),
++    (
++        Platform::NeoGeo,
++        QuickRow::NeoGeoBlending,
++        QuickRow::ScreenNeoGeo,
++    ),
++    (Platform::Fds, QuickRow::FdsBlending, QuickRow::ScreenFds),
++    (Platform::Cps1, QuickRow::Cps1Blending, QuickRow::ScreenCps1),
++    (
++        Platform::Pico8,
++        QuickRow::Pico8Blending,
++        QuickRow::ScreenPico8,
++    ),
++    (Platform::Cps2, QuickRow::Cps2Blending, QuickRow::ScreenCps2),
++    (Platform::Sgx, QuickRow::SgxBlending, QuickRow::ScreenSgx),
++    (
++        Platform::Pcecd,
++        QuickRow::PcecdBlending,
++        QuickRow::ScreenPcecd,
++    ),
++    (
++        Platform::SegaCd,
++        QuickRow::SegaCdBlending,
++        QuickRow::ScreenSegaCd,
++    ),
++    (
++        Platform::Neocd,
++        QuickRow::NeocdBlending,
++        QuickRow::ScreenNeocd,
++    ),
++];
++
++fn root_with_every_shelf() -> TempDir {
++    let d = tmp_root_with_carts(&["Emerald"]);
++    write_slot_state(
++        d.path(),
++        &SlotState {
++            clock_set: true,
++            ..SlotState::default()
++        },
++    )
++    .expect("write slot.state");
++    for (p, ..) in PAGES {
++        let dir = d.path().join("Games").join(p.dir_name());
++        std::fs::create_dir_all(&dir).unwrap();
++        // An arcade shelf lists only the sets it knows.
++        let (name, bytes) = match p {
++            Platform::NeoGeo => ("mslug.zip".to_string(), b"PK\x05\x06".to_vec()),
++            Platform::Cps1 => ("ffight.zip".to_string(), b"PK\x05\x06".to_vec()),
++            Platform::Cps2 => ("19xx.zip".to_string(), b"PK\x05\x06".to_vec()),
++            _ => (format!("Game.{}", p.extensions()[0]), vec![0u8; 0x400]),
++        };
++        std::fs::write(dir.join(name), bytes).unwrap();
++    }
++    d
++}
++
++fn boot(d: &TempDir) -> App {
++    let (mut a, _) = app_booting_at(d.path(), CLOCK_IS_SET);
++    assert!(matches!(a.phase(), Phase::Shelf), "{:?}", a.phase());
++    a.set_panel((640, 480));
++    a
++}
++
++fn press(a: &mut App, btn: Btn) {
++    a.apply(Action::GbaDown(btn));
++    a.apply(Action::GbaUp(btn));
++}
++
++fn open_at(a: &mut App, row: QuickRow) {
++    a.apply(Action::QuickMenu);
++    let mut path = vec![row];
++    while let Some(parent) = path.last().and_then(|r| r.parent()) {
++        path.push(parent);
++    }
++    for (depth, step) in path.iter().rev().enumerate() {
++        if depth > 0 {
++            press(a, Btn::A);
++        }
++        for _ in 0..step.position(&a.hidden_rows()) {
++            press(a, Btn::Down);
++        }
++    }
++    assert_eq!(a.quick_menu(), Some(row), "the bar never reached {row:?}");
++}
++
++fn value(blending: Blending) -> QuickValue {
++    match blending {
++        Blending::Off => QuickValue::Off,
++        Blending::Mix => QuickValue::Mix,
++        Blending::Ghosting => QuickValue::Ghosting,
++    }
++}
++
++#[test]
++fn every_added_shelf_has_a_frame_blending_row_last_on_its_own_screen_page() {
++    for (_, row, screen) in PAGES {
++        assert_eq!(row.parent(), Some(screen), "{row:?}");
++        assert_eq!(row.label(), "Frame Blending");
++        assert_eq!(row.page().last(), Some(&row), "{row:?} is not the last row");
++    }
++}
++
++#[test]
++fn every_added_shelf_starts_off_and_writes_nothing() {
++    let d = root_with_every_shelf();
++    let a = boot(&d);
++    for (p, row, _) in PAGES {
++        assert_eq!(a.blending_for(p), Blending::Off, "{p:?}");
++        assert_eq!(a.quick_value(row), Some(QuickValue::Off), "{p:?}");
++        assert!(!a.hidden_rows().contains(&row), "{p:?} hides its row");
++        assert!(
++            !a.hidden_rows().contains(&row.parent().expect("a page")),
++            "{p:?} has no shelf on this card"
++        );
++    }
++    assert!(!d.path().join("Config/retro_blending.txt").exists());
++}
++
++#[test]
++fn each_shelf_keeps_its_own_frame_blending_across_a_reboot() {
++    let d = root_with_every_shelf();
++    for (step, want) in [Blending::Mix, Blending::Ghosting, Blending::Off]
++        .into_iter()
++        .enumerate()
++    {
++        for (i, (p, row, _)) in PAGES.into_iter().enumerate() {
++            let mut a = boot(&d);
++            open_at(&mut a, row);
++            press(&mut a, Btn::Right);
++            assert_eq!(a.quick_value(row), Some(value(want)), "{p:?}");
++            assert_eq!(a.blending_for(p), want, "{p:?}");
++            // The shelves already walked in this round moved on; the rest still hold last round's value.
++            let before = [Blending::Off, Blending::Mix, Blending::Ghosting][step];
++            for (j, (other, other_row, _)) in PAGES.into_iter().enumerate() {
++                let held = if j <= i { want } else { before };
++                assert_eq!(a.blending_for(other), held, "{p:?} moved {other:?}");
++                assert_eq!(a.quick_value(other_row), Some(value(held)), "{other:?}");
++            }
++            assert_eq!(
++                a.blending_for(Platform::Gba),
++                Blending::Off,
++                "{p:?} moved the GBA"
++            );
++        }
++        let a = boot(&d);
++        for (p, row, _) in PAGES {
++            assert_eq!(a.blending_for(p), want, "{p:?} after a reboot");
++            assert_eq!(
++                a.quick_value(row),
++                Some(value(want)),
++                "{p:?} after a reboot"
++            );
++        }
++    }
++    let text = std::fs::read_to_string(d.path().join("Config/retro_blending.txt")).expect("file");
++    for (p, ..) in PAGES {
++        assert!(
++            text.lines()
++                .any(|l| l.replace(' ', "") == format!("{}=off", p.dir_name())),
++            "{p:?} has no line in {text:?}"
++        );
++    }
++}
++
++#[test]
++fn a_bad_line_or_a_game_boy_shelf_is_ignored() {
++    let d = root_with_every_shelf();
++    std::fs::create_dir_all(d.path().join("Config")).unwrap();
++    std::fs::write(
++        d.path().join("Config/retro_blending.txt"),
++        format!(
++            "{} = sparkle\n{} = mix\n{} = ghosting\n",
++            Platform::Nes.dir_name(),
++            Platform::Snes.dir_name(),
++            Platform::Gba.dir_name()
++        ),
++    )
++    .unwrap();
++    let a = boot(&d);
++    assert_eq!(a.blending_for(Platform::Nes), Blending::Off);
++    assert_eq!(a.blending_for(Platform::Snes), Blending::Mix);
++    assert_eq!(a.blending_for(Platform::Gba), Blending::Off);
++}
+diff --git a/crates/slot/tests/s32x_screen.rs b/crates/slot/tests/s32x_screen.rs
+index eddd6d4..5179309 100644
+--- a/crates/slot/tests/s32x_screen.rs
++++ b/crates/slot/tests/s32x_screen.rs
+@@ -59,7 +59,8 @@ fn the_32x_follows_the_neo_geo_pocket_in_the_screen_list_with_its_own_five_row_s
+             "PAL Speed",
+             "Renderer",
+             "Sound Rate",
+-            "Scale"
++            "Scale",
++            "Frame Blending"
+         ]
+     );
+     for row in QuickRow::SCREEN_S32X {
+diff --git a/crates/slot/tests/segacd_screen.rs b/crates/slot/tests/segacd_screen.rs
+index e55d8ad..769a596 100644
+--- a/crates/slot/tests/segacd_screen.rs
++++ b/crates/slot/tests/segacd_screen.rs
+@@ -52,7 +52,7 @@ fn sega_cd_follows_the_pc_engine_cd_with_the_mega_drive_rows() {
+     );
+     assert_eq!(
+         QuickRow::SCREEN_SEGACD.map(QuickRow::label),
+-        ["Shader", "Picture", "PAL Speed", "Scale"]
++        ["Shader", "Picture", "PAL Speed", "Scale", "Frame Blending"]
+     );
+     for row in QuickRow::SCREEN_SEGACD {
+         assert_eq!(row.parent(), Some(QuickRow::ScreenSegaCd));
+diff --git a/crates/slot/tests/sgx_platform.rs b/crates/slot/tests/sgx_platform.rs
+index cad1638..61c7417 100644
+--- a/crates/slot/tests/sgx_platform.rs
++++ b/crates/slot/tests/sgx_platform.rs
+@@ -185,7 +185,7 @@ fn supergrafx_follows_pico8_in_the_screen_list_and_opens_shader_and_picture() {
+     assert_eq!(QuickRow::ScreenSgx.child(), Some(QuickRow::SgxShader));
+     assert_eq!(
+         QuickRow::SCREEN_SGX.map(QuickRow::label),
+-        ["Shader", "Picture", "Pad", "Scale"]
++        ["Shader", "Picture", "Pad", "Scale", "Frame Blending"]
+     );
+     for row in QuickRow::SCREEN_SGX {
+         assert_eq!(row.parent(), Some(QuickRow::ScreenSgx));
+diff --git a/crates/slot/tests/sms_region.rs b/crates/slot/tests/sms_region.rs
+index c95da84..da92459 100644
+--- a/crates/slot/tests/sms_region.rs
++++ b/crates/slot/tests/sms_region.rs
+@@ -109,9 +109,9 @@ fn only_the_master_system_section_has_a_region_row_and_it_starts_on_auto() {
+     write_cart(root.path(), Platform::Sms);
+     let app = boot(root.path());
+     assert_eq!(QuickRow::SmsRegion.label(), "Region");
+-    // Scale is last on every added shelf's page, so Region is the one before it.
++    // Scale and Frame Blending end every added shelf's page, so Region is the one before them.
+     assert_eq!(
+-        QuickRow::SCREEN_SMS.iter().rev().nth(1),
++        QuickRow::SCREEN_SMS.iter().rev().nth(2),
+         Some(&QuickRow::SmsRegion)
+     );
+     assert_eq!(QuickRow::SmsRegion.parent(), Some(QuickRow::ScreenSms));
+diff --git a/crates/slot/tests/tg16_screen.rs b/crates/slot/tests/tg16_screen.rs
+index d0ef590..4adb5a8 100644
+--- a/crates/slot/tests/tg16_screen.rs
++++ b/crates/slot/tests/tg16_screen.rs
+@@ -57,7 +57,7 @@ fn turbografx_follows_playstation_in_the_screen_list_and_opens_its_own_section()
+ fn the_turbografx_section_is_shader_and_picture_with_no_pal_speed_row() {
+     assert_eq!(
+         QuickRow::SCREEN_TG16.map(QuickRow::label),
+-        ["Shader", "Picture", "Scale"]
++        ["Shader", "Picture", "Scale", "Frame Blending"]
+     );
+ }
+ 
+diff --git a/crates/slot/tests/vb_screen.rs b/crates/slot/tests/vb_screen.rs
+index 57bea8a..8155ba2 100644
+--- a/crates/slot/tests/vb_screen.rs
++++ b/crates/slot/tests/vb_screen.rs
+@@ -60,7 +60,8 @@ fn the_virtual_boy_follows_the_atari_7800_with_its_own_five_row_section() {
+             "VB Speed",
+             "Palette",
+             "Right Pad",
+-            "Scale"
++            "Scale",
++            "Frame Blending"
+         ]
+     );
+     for row in QuickRow::SCREEN_VB {
+diff --git a/crates/slot/tests/wswan_screen.rs b/crates/slot/tests/wswan_screen.rs
+index 3910337..ca2d200 100644
+--- a/crates/slot/tests/wswan_screen.rs
++++ b/crates/slot/tests/wswan_screen.rs
+@@ -43,7 +43,7 @@ fn wonderswan_follows_turbografx_in_the_screen_list_with_shader_picture_and_refr
+     assert_eq!(QuickRow::ScreenWs.child(), Some(QuickRow::WsShader));
+     assert_eq!(
+         QuickRow::SCREEN_WS.map(QuickRow::label),
+-        ["Shader", "Picture", "Refresh", "Scale"]
++        ["Shader", "Picture", "Refresh", "Scale", "Frame Blending"]
+     );
+     for row in QuickRow::SCREEN_WS {
+         assert_eq!(row.parent(), Some(QuickRow::ScreenWs));

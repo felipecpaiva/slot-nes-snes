@@ -12,6 +12,7 @@ use slot_gfx::{Compositor, HeadlessSurface, Surface, OUT_H, OUT_W};
 use slot_input::{Btn, InputSource, Millis, RawEvent};
 use slot_power::{Power, SimPlatform};
 use slot_store::{Core, Platform, Shader};
+use slot_ui::QuickRow;
 
 const LEGS: [&str; 5] = ["H1", "H1G", "H2", "B1", "H3"];
 const BEZEL_WINDOW: (u32, u32) = (640, 480);
@@ -672,7 +673,10 @@ impl<R: Rig> Run<R> {
 
     fn buttons(&mut self) {
         self.tap(Btn::Start, 6);
-        self.wait(10);
+        // With the walk to Screen three rows long (v1.15.3), a 10 frame wait put this mark on an edge of the test
+        // ROM's blinking text, so one frame of emulator jitter flipped it in both trees (4 of 9 runs); 30 frames
+        // lands between edges (12 of 12 runs the same, ADR 0113).
+        self.wait(30);
         self.mark("start");
         self.tap(Btn::Select, 6);
         self.wait(12);
@@ -774,11 +778,14 @@ impl<R: Rig> Run<R> {
         self.close_screen();
     }
 
-    // v1.7.0 opens the quick menu on General; Screen is the next row and lists the platforms
-    // (Game Boy Advance, Game Boy Color, Game Boy), each with its own page.
+    // The quick menu opens on General; since v1.15.3 the main rows run General, Game, Controls, Screen, so the
+    // walk counts the rows to Screen by name (ADR 0113). Screen lists the platforms (Game Boy Advance, Game Boy
+    // Color, Game Boy), each with its own page.
     fn open_screen(&mut self, platform: u32) {
-        self.tap(Btn::Down, 6);
-        self.wait(4);
+        for _ in 0..QuickRow::Screen.position(&self.rig.app().hidden_rows()) {
+            self.tap(Btn::Down, 6);
+            self.wait(4);
+        }
         self.tap(Btn::A, 6);
         self.wait(10);
         for _ in 0..platform + 1 {

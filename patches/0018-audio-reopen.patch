@@ -8,17 +8,17 @@ Keep the ALSA device open while a game feeds the ring, reopen it as soon as a ca
 (cherry picked from commit f9c63d1bdc6aaae831d423973a0862c9b7b17a3c)
 ---
  crates/slot/src/audio/alsa.rs    |  10 +-
- crates/slot/src/audio/hold.rs    | 210 +++++++++++++++++++++++++++++++
+ crates/slot/src/audio/hold.rs    | 213 +++++++++++++++++++++++++++++++
  crates/slot/src/audio/mod.rs     |   2 +
  crates/slot/src/emu.rs           |  12 +-
  crates/slot/src/session.rs       |   1 +
  crates/slot/tests/audio_start.rs | 180 ++++++++++++++++++++++++++
- 6 files changed, 410 insertions(+), 5 deletions(-)
+ 6 files changed, 413 insertions(+), 5 deletions(-)
  create mode 100644 crates/slot/src/audio/hold.rs
  create mode 100644 crates/slot/tests/audio_start.rs
 
 diff --git a/crates/slot/src/audio/alsa.rs b/crates/slot/src/audio/alsa.rs
-index b7e48f6..f4223b5 100644
+index b4a4066..898591a 100644
 --- a/crates/slot/src/audio/alsa.rs
 +++ b/crates/slot/src/audio/alsa.rs
 @@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
@@ -31,9 +31,9 @@ index b7e48f6..f4223b5 100644
  use super::ring::Ring;
 -use super::silence::Silence;
  use super::sink::{AudioError, AudioSink};
+ use super::usb::{devices, present_usb_card};
  
- const SND_PCM_STREAM_PLAYBACK: c_int = 0;
-@@ -224,12 +224,14 @@ impl Playback {
+@@ -229,13 +229,15 @@ impl Playback {
      fn run(&mut self, ring: &Ring, stop: &AtomicBool, jack: &Jack) {
          let mut buf = vec![0i16; PERIOD_FRAMES * CHANNELS as usize];
          let span = Duration::from_secs_f64(PERIOD_FRAMES as f64 / self.rate as f64);
@@ -41,6 +41,7 @@ index b7e48f6..f4223b5 100644
 +        let mut silence = Hold::new(RELEASE_AFTER);
          let mut pace = Pacer::new(span);
          let mut route = RouteWatch::new(std::env::var("ALSA_CONFIG_PATH").ok().as_deref());
+         let mut usb_checked = Instant::now();
          while !stop.load(Ordering::Relaxed) {
 -            ring.fill(&mut buf);
 -            let hold = silence.hear(&buf, span) || ring.awake();
@@ -53,10 +54,10 @@ index b7e48f6..f4223b5 100644
                  self.release();
 diff --git a/crates/slot/src/audio/hold.rs b/crates/slot/src/audio/hold.rs
 new file mode 100644
-index 0000000..b20c899
+index 0000000..2559b7e
 --- /dev/null
 +++ b/crates/slot/src/audio/hold.rs
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,213 @@
 +use std::sync::atomic::{AtomicBool, Ordering};
 +use std::time::Duration;
 +
@@ -178,7 +179,10 @@ index 0000000..b20c899
 +            );
 +        }
 +        ring.push(&[0; PERIOD * 2]);
-+        assert!(hold.listen(&ring, &mut out, span()), "a feed did not claim it");
++        assert!(
++            hold.listen(&ring, &mut out, span()),
++            "a feed did not claim it"
++        );
 +    }
 +
 +    #[test]
@@ -268,7 +272,7 @@ index 0000000..b20c899
 +    }
 +}
 diff --git a/crates/slot/src/audio/mod.rs b/crates/slot/src/audio/mod.rs
-index e43b432..f961ba6 100644
+index be23799..0754c5a 100644
 --- a/crates/slot/src/audio/mod.rs
 +++ b/crates/slot/src/audio/mod.rs
 @@ -1,4 +1,5 @@
@@ -277,7 +281,7 @@ index e43b432..f961ba6 100644
  #[cfg(feature = "host")]
  mod host;
  mod jack;
-@@ -11,6 +12,7 @@ mod stub;
+@@ -12,6 +13,7 @@ mod usb;
  pub mod volume;
  
  pub use alsa::AlsaSink;
@@ -286,10 +290,10 @@ index e43b432..f961ba6 100644
  pub use host::HostAudio;
  pub use jack::{follows_jack, Jack, RouteWatch};
 diff --git a/crates/slot/src/emu.rs b/crates/slot/src/emu.rs
-index b9cbcf4..b7053a4 100644
+index 04457a5..74cee18 100644
 --- a/crates/slot/src/emu.rs
 +++ b/crates/slot/src/emu.rs
-@@ -608,6 +608,7 @@ impl Worker {
+@@ -639,6 +639,7 @@ impl Worker {
              hz => hz as f64,
          };
          let mut resampler = av_rate::rebuilt_resampler(av, PRESENT, device_hz);
@@ -297,7 +301,7 @@ index b9cbcf4..b7053a4 100644
          ring.clear_faults();
          self.shared
              .state
-@@ -616,6 +617,7 @@ impl Worker {
+@@ -647,6 +648,7 @@ impl Worker {
  
          let mut out = Vec::new();
          let mut gated = (false, false);
@@ -305,7 +309,7 @@ index b9cbcf4..b7053a4 100644
          let rewind = RewindThread::spawn(REWIND_BYTES);
          let mut since_snapshot = 0;
          let mut cost = FrameCost::seed();
-@@ -693,8 +695,9 @@ impl Worker {
+@@ -725,8 +727,9 @@ impl Worker {
              );
              if gate != gated {
                  ring.set_muted(gate.0);
@@ -316,7 +320,7 @@ index b9cbcf4..b7053a4 100644
              }
              let lock = self.shared.driven.load(Ordering::Relaxed)
                  && speed == Speed::Normal
-@@ -900,6 +903,13 @@ impl Worker {
+@@ -930,6 +933,13 @@ impl Worker {
                          &mut out,
                          self.shared.volume.load(Ordering::Relaxed),
                      );
@@ -331,17 +335,17 @@ index b9cbcf4..b7053a4 100644
                      paced += 1;
                      if crate::session::trace() && paced.is_multiple_of(TRACE_EVERY) {
 diff --git a/crates/slot/src/session.rs b/crates/slot/src/session.rs
-index 9f1a508..a42dbeb 100644
+index 4b88837..bb61dd4 100644
 --- a/crates/slot/src/session.rs
 +++ b/crates/slot/src/session.rs
-@@ -586,6 +586,7 @@ impl Session {
+@@ -599,6 +599,7 @@ impl Session {
          else {
              return;
          };
 +        crate::audio::wake_device();
-         let core = slot_store::core_for_platform(&self.root, stem, platform, self.app.gb_core());
-         launch(&format!("opening {stem} on {}", core.as_str()));
-         self.app.set_core(core);
+         let own = slot_store::core_for_platform(&self.root, stem, platform, self.app.gb_core());
+         let core = self
+             .app
 diff --git a/crates/slot/tests/audio_start.rs b/crates/slot/tests/audio_start.rs
 new file mode 100644
 index 0000000..3a6f69d

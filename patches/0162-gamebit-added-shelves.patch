@@ -4,7 +4,7 @@ Date: Sun, 8 Nov 2026 09:47:27 +0400
 Subject: [PATCH] gamebit-added-shelves
 
 ---
- crates/slot/src/server/games.rs           |  18 +-
+ crates/slot/src/server/games.rs           |  20 ++-
  crates/slot/src/server/states.rs          |   4 +-
  crates/slot/tests/server_shelves.rs       | 197 ++++++++++++++++++++++
  web/src/api/client.ts                     |   6 +
@@ -13,20 +13,22 @@ Subject: [PATCH] gamebit-added-shelves
  web/src/lib/coverMode.ts                  |  30 ++++
  web/src/views/DashboardView.vue           |  20 ++-
  web/src/views/PlatformView.vue            |   6 +-
- 9 files changed, 325 insertions(+), 13 deletions(-)
+ 9 files changed, 327 insertions(+), 13 deletions(-)
  create mode 100644 crates/slot/tests/server_shelves.rs
  create mode 100644 web/src/lib/__tests__/moreShelves.spec.ts
 
 diff --git a/crates/slot/src/server/games.rs b/crates/slot/src/server/games.rs
-index a4d8229..648ce3f 100644
+index 90c40ca..9fbda73 100644
 --- a/crates/slot/src/server/games.rs
 +++ b/crates/slot/src/server/games.rs
-@@ -34,7 +34,12 @@ fn served() -> impl Iterator<Item = Platform> {
+@@ -34,7 +34,14 @@ fn served() -> impl Iterator<Item = Platform> {
  }
  
  fn platform_for(tag: &str) -> Option<Platform> {
 -    served().find(|p| p.dir_name().eq_ignore_ascii_case(tag))
-+    served().chain(added_shelves()).find(|p| p.dir_name().eq_ignore_ascii_case(tag))
++    served()
++        .chain(added_shelves())
++        .find(|p| p.dir_name().eq_ignore_ascii_case(tag))
 +}
 +
 +/// The shelves this build adds to upstream's four, in shelf order (tags keeps upstream's four first).
@@ -35,7 +37,7 @@ index a4d8229..648ce3f 100644
  }
  
  fn parse_id(text: &str) -> Option<usize> {
-@@ -51,7 +56,8 @@ pub fn tags(req: Request) -> Reply {
+@@ -51,7 +58,8 @@ pub fn tags(req: Request) -> Reply {
          return Reply::error(405, "method not allowed");
      }
      let tags: Vec<&str> = served().map(|p| p.dir_name()).collect();
@@ -45,7 +47,7 @@ index a4d8229..648ce3f 100644
  }
  
  pub(super) fn at(root: &Path, segments: &[&str]) -> Result<PathBuf, Refused> {
-@@ -104,7 +110,7 @@ impl Index {
+@@ -117,7 +125,7 @@ impl Index {
              .into_iter()
              .filter_map(|(lower, name)| lower.strip_suffix(".txt").map(|s| (s.to_string(), name)))
              .collect();
@@ -54,7 +56,7 @@ index a4d8229..648ce3f 100644
              .iter()
              .filter(|c| c.runs(platform))
              .map(|c| {
-@@ -141,7 +147,7 @@ impl Index {
+@@ -165,7 +173,7 @@ impl Index {
  }
  
  fn resume_cores(root: &Path, cart: &Cart) -> Vec<&'static str> {
@@ -63,26 +65,26 @@ index a4d8229..648ce3f 100644
          .iter()
          .filter(|c| c.runs(cart.platform))
          .filter(|c| StateRing::new(root, cart.platform, **c, &cart.stem).has_resume())
-@@ -341,7 +347,7 @@ fn art(root: &Path, cart: &Cart, req: &mut Request) -> Reply {
+@@ -377,7 +385,7 @@ fn art(root: &Path, cart: &Cart, req: &mut Request) -> Reply {
  }
  
  fn state_dirs(root: &Path, cart: &Cart) -> Vec<PathBuf> {
 -    Core::ALL
 +    Core::EVERY
          .iter()
-         .filter_map(|c| at(root, &["States", cart.platform.dir_name(), c.as_str(), &cart.stem]).ok())
-         .collect()
-@@ -509,7 +515,7 @@ fn rename(root: &Path, index: &Index, cart: &Cart, name: &str) -> Result<(), Ref
+         .filter_map(|c| {
+             at(
+@@ -576,7 +584,7 @@ fn rename(root: &Path, index: &Index, cart: &Cart, name: &str) -> Result<(), Ref
          }
          None => None,
      };
 -    for core in Core::ALL {
 +    for core in Core::EVERY {
-         let from = root.join("States").join(tag).join(core.as_str()).join(&cart.stem);
-         if from.is_dir() {
-             plan.push((from, at(root, &["States", tag, core.as_str(), &new_stem])?));
+         let from = root
+             .join("States")
+             .join(tag)
 diff --git a/crates/slot/src/server/states.rs b/crates/slot/src/server/states.rs
-index b34f32f..8e125fb 100644
+index 701f1ee..f71d7eb 100644
 --- a/crates/slot/src/server/states.rs
 +++ b/crates/slot/src/server/states.rs
 @@ -11,7 +11,7 @@ use super::{Reply, Request};
@@ -94,15 +96,15 @@ index b34f32f..8e125fb 100644
  }
  
  fn ring_for(root: &Path, cart: &Cart, core: Core) -> Result<StateRing, Refused> {
-@@ -38,7 +38,7 @@ fn core_entry(root: &Path, cart: &Cart, core: Core) -> Option<Value> {
+@@ -46,7 +46,7 @@ fn core_entry(root: &Path, cart: &Cart, core: Core) -> Option<Value> {
  }
  
  fn listing(root: &Path, cart: &Cart) -> Reply {
--    let cores: Vec<Value> = Core::ALL.into_iter().filter(|c| c.runs(cart.platform)).filter_map(|c| core_entry(root, cart, c)).collect();
-+    let cores: Vec<Value> = Core::EVERY.into_iter().filter(|c| c.runs(cart.platform)).filter_map(|c| core_entry(root, cart, c)).collect();
-     Reply::json(json!({ "cores": cores }))
- }
- 
+-    let cores: Vec<Value> = Core::ALL
++    let cores: Vec<Value> = Core::EVERY
+         .into_iter()
+         .filter(|c| c.runs(cart.platform))
+         .filter_map(|c| core_entry(root, cart, c))
 diff --git a/crates/slot/tests/server_shelves.rs b/crates/slot/tests/server_shelves.rs
 new file mode 100644
 index 0000000..f3a0fdd

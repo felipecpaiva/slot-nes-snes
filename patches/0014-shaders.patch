@@ -9,10 +9,10 @@ Subject: [PATCH] shaders
  crates/slot-store/src/slot_state.rs         |  18 ++++
  crates/slot-store/tests/durability.rs       |   2 +
  crates/slot-store/tests/nes_shader_state.rs | 112 ++++++++++++++++++++
- crates/slot/src/app.rs                      |   8 +-
+ crates/slot/src/app.rs                      |  10 +-
  crates/slot/tests/nes_snes_shader.rs        |  57 ++++++++++
  crates/slot/tests/select_x_gba.rs           |  18 +++-
- 7 files changed, 221 insertions(+), 3 deletions(-)
+ 7 files changed, 221 insertions(+), 5 deletions(-)
  create mode 100644 crates/slot-store/tests/nes_shader_state.rs
  create mode 100644 crates/slot/tests/nes_snes_shader.rs
 
@@ -41,10 +41,10 @@ index aebd29a..97de3b8 100644
 +    }
  }
 diff --git a/crates/slot-store/src/slot_state.rs b/crates/slot-store/src/slot_state.rs
-index a96b900..d02fb04 100644
+index ffc75a9..4b0f992 100644
 --- a/crates/slot-store/src/slot_state.rs
 +++ b/crates/slot-store/src/slot_state.rs
-@@ -494,6 +494,8 @@ pub struct SlotState {
+@@ -493,6 +493,8 @@ pub struct SlotState {
      pub favorites: Vec<Recent>,
      pub shelf: Option<String>,
      pub shelf_cart: Option<Recent>,
@@ -53,7 +53,7 @@ index a96b900..d02fb04 100644
      pub shelf_mode: ShelfMode,
      pub collection: Option<String>,
      pub gba_video: bool,
-@@ -583,6 +585,7 @@ impl Shader {
+@@ -582,6 +584,7 @@ impl Shader {
          Shader::Simpletex,
          Shader::Shimmerless,
      ];
@@ -61,7 +61,7 @@ index a96b900..d02fb04 100644
  
      pub fn name(self) -> &'static str {
          match self {
-@@ -681,6 +684,8 @@ impl Default for SlotState {
+@@ -682,6 +685,8 @@ impl Default for SlotState {
              favorites: Vec::new(),
              shelf: None,
              shelf_cart: None,
@@ -70,7 +70,7 @@ index a96b900..d02fb04 100644
              shelf_mode: ShelfMode::All,
              collection: None,
              gba_video: false,
-@@ -811,6 +816,11 @@ pub fn write_slot_state(root: &Path, s: &SlotState) -> std::io::Result<()> {
+@@ -836,6 +841,11 @@ pub fn write_slot_state(root: &Path, s: &SlotState) -> std::io::Result<()> {
              r.stem
          ))
      ));
@@ -82,7 +82,7 @@ index a96b900..d02fb04 100644
      text.push_str(&format!("shelf_mode={}\n", s.shelf_mode.key()));
      text.push_str(&format!("kid_mode={}\n", s.kid_mode.key()));
      text.push_str(&format!("kid_shelf={}\n", s.kid_shelf));
-@@ -884,6 +894,8 @@ fn parse(text: &str) -> Option<SlotState> {
+@@ -921,6 +931,8 @@ fn parse(text: &str) -> Option<SlotState> {
      let mut blending_gbc = None;
      let mut shelf = None;
      let mut shelf_cart = None;
@@ -91,7 +91,7 @@ index a96b900..d02fb04 100644
      let mut shelf_mode = None;
      let mut kid_mode = None;
      let mut kid_shelf = None;
-@@ -958,6 +970,10 @@ fn parse(text: &str) -> Option<SlotState> {
+@@ -998,6 +1010,10 @@ fn parse(text: &str) -> Option<SlotState> {
              "gba_video" => gba_video = flag(value),
              "shader_gb" => shader_gb = Shader::parse(value).filter(|s| Shader::GB.contains(s)),
              "shader_gbc" => shader_gbc = Shader::parse(value).filter(|s| Shader::GB.contains(s)),
@@ -102,7 +102,7 @@ index a96b900..d02fb04 100644
              _ => {}
          }
      }
-@@ -1030,6 +1046,8 @@ fn parse(text: &str) -> Option<SlotState> {
+@@ -1076,6 +1092,8 @@ fn parse(text: &str) -> Option<SlotState> {
          favorites: Vec::new(),
          shelf,
          shelf_cart,
@@ -112,7 +112,7 @@ index a96b900..d02fb04 100644
          kid_mode: kid_mode.unwrap_or(KidMode::Off),
          kid_shelf: kid_shelf.unwrap_or_else(|| KID_SHELF_ALL.to_string()),
 diff --git a/crates/slot-store/tests/durability.rs b/crates/slot-store/tests/durability.rs
-index 63bc1c7..00b7d7b 100644
+index b243936..8576a70 100644
 --- a/crates/slot-store/tests/durability.rs
 +++ b/crates/slot-store/tests/durability.rs
 @@ -248,6 +248,8 @@ fn a_card_from_before_the_settings_keeps_all_its_values() {
@@ -122,8 +122,8 @@ index 63bc1c7..00b7d7b 100644
 +            shader_nes: Shader::Off,
 +            shader_snes: Shader::Off,
              shader_gbc: Shader::Simpletex,
-             auto_load: AutoLoad::Always,
-             eject_save: true,
+             resume_insert: true,
+             resume_power_on: true,
 diff --git a/crates/slot-store/tests/nes_shader_state.rs b/crates/slot-store/tests/nes_shader_state.rs
 new file mode 100644
 index 0000000..96ab9c9
@@ -243,10 +243,10 @@ index 0000000..96ab9c9
 +        .all(|l| !l.starts_with("shader_nes=") && !l.starts_with("shader_snes=")));
 +}
 diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
-index 9e9a996..1628768 100644
+index faf4fa9..30fb923 100644
 --- a/crates/slot/src/app.rs
 +++ b/crates/slot/src/app.rs
-@@ -4703,8 +4703,10 @@ impl App {
+@@ -4993,8 +4993,10 @@ impl App {
              Platform::Gba | Platform::Gbav => self.gba_shader(),
              #[cfg(feature = "nds")]
              Platform::Nds => Shader::Off,
@@ -258,11 +258,13 @@ index 9e9a996..1628768 100644
          }
      }
  
-@@ -5920,8 +5922,10 @@ impl App {
+@@ -7057,10 +7059,10 @@ impl App {
              Platform::Gba | Platform::Gbav => (&mut self.state.shader_gba, gba_shaders),
              #[cfg(feature = "nds")]
              Platform::Nds => (&mut self.state.shader_gba, gba_shaders),
--            Platform::Gb | Platform::Nes | Platform::Snes => (&mut self.state.shader_gb, &Shader::GB[..]),
+-            Platform::Gb | Platform::Nes | Platform::Snes => {
+-                (&mut self.state.shader_gb, &Shader::GB[..])
+-            }
 +            Platform::Gb => (&mut self.state.shader_gb, &Shader::GB[..]),
              Platform::Gbc => (&mut self.state.shader_gbc, &Shader::GB[..]),
 +            Platform::Nes => (&mut self.state.shader_nes, &Shader::RETRO[..]),

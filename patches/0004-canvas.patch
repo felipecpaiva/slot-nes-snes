@@ -6,7 +6,8 @@ Subject: [PATCH] canvas
 (cherry picked from commit b9a84f71381e964a69015486c8f5b50f6c1063e8)
 ---
  crates/slot-gfx/src/fbo.rs               |   4 +
- crates/slot-gfx/src/pipeline.rs          |  58 +++++--
+ crates/slot-gfx/src/ghost.rs             |  32 +++-
+ crates/slot-gfx/src/pipeline.rs          |  62 +++++--
  crates/slot-gfx/tests/nes_pipeline.rs    | 101 +++++++++++
  crates/slot-retro/src/canvas.rs          | 205 +++++++++++++++++++++++
  crates/slot-retro/src/core.rs            |   3 +
@@ -15,7 +16,7 @@ Subject: [PATCH] canvas
  crates/slot-retro/src/mock.rs            |  10 +-
  crates/slot-store/src/core_policy.rs     |  12 ++
  crates/slot-store/src/platform_policy.rs |   7 +
- crates/slot/src/app.rs                   |  15 +-
+ crates/slot/src/app.rs                   |  17 +-
  crates/slot/src/core.rs                  |   6 +-
  crates/slot/src/emu.rs                   |   7 +-
  crates/slot/src/frontend.rs              |   2 +
@@ -25,11 +26,11 @@ Subject: [PATCH] canvas
  crates/slot/src/video_mode.rs            |  10 +-
  crates/slot/tests/nes_common/mod.rs      |  23 ++-
  crates/slot/tests/nes_emu.rs             |  77 +++++++++
- crates/slot/tests/nes_fceumm.rs          |  12 +-
+ crates/slot/tests/nes_fceumm.rs          |  28 +++-
  crates/slot/tests/nes_mock.rs            |  61 +++++++
  crates/slot/tests/nes_thumb.rs           |  48 ++++++
  crates/slot/tests/nes_window.rs          | 200 ++++++++++++++++++++++
- 24 files changed, 884 insertions(+), 38 deletions(-)
+ 25 files changed, 936 insertions(+), 40 deletions(-)
  create mode 100644 crates/slot-gfx/tests/nes_pipeline.rs
  create mode 100644 crates/slot-retro/src/canvas.rs
  create mode 100644 crates/slot/src/thumb_sized.rs
@@ -39,11 +40,11 @@ Subject: [PATCH] canvas
  create mode 100644 crates/slot/tests/nes_window.rs
 
 diff --git a/crates/slot-gfx/src/fbo.rs b/crates/slot-gfx/src/fbo.rs
-index ee18b1a..93154dd 100644
+index 2050254..35cd4e5 100644
 --- a/crates/slot-gfx/src/fbo.rs
 +++ b/crates/slot-gfx/src/fbo.rs
 @@ -135,6 +135,10 @@ impl Compositor {
-         self.game.upload(xrgb8888);
+         self.game.upload(xrgb8888, &self.quad);
      }
  
 +    pub fn set_game_canvas(&mut self, w: u32, h: u32) {
@@ -53,21 +54,85 @@ index ee18b1a..93154dd 100644
      pub fn draw_game(&mut self) {
          self.in_game_rect(|c| c.game.draw(&c.quad));
      }
+diff --git a/crates/slot-gfx/src/ghost.rs b/crates/slot-gfx/src/ghost.rs
+index 1270fab..2dcb5f7 100644
+--- a/crates/slot-gfx/src/ghost.rs
++++ b/crates/slot-gfx/src/ghost.rs
+@@ -38,6 +38,7 @@ pub(crate) struct Ghost {
+     fbo: [gl::types::GLuint; 2],
+     shown: usize,
+     primed: bool,
++    size: (u32, u32),
+ }
+ 
+ impl Ghost {
+@@ -79,6 +80,7 @@ impl Ghost {
+             fbo,
+             shown: 0,
+             primed: false,
++            size: (SRC_W, SRC_H),
+         })
+     }
+ 
+@@ -86,6 +88,34 @@ impl Ghost {
+         self.primed = false;
+     }
+ 
++    /// Remakes both buffers at the game canvas size, so a shelf whose core draws more or fewer
++    /// pixels than the Game Boy Advance blends at its own resolution.
++    pub fn resize(&mut self, w: u32, h: u32) {
++        if (w, h) == self.size {
++            return;
++        }
++        let tex = [0, 1]
++            .map(|_| crate::gl::texture(w, h, gl::NEAREST, gl::CLAMP_TO_EDGE, gl::RGBA, None));
++        // SAFETY: the GL context is current here, the framebuffers and textures are this ghost's own.
++        unsafe {
++            for (f, t) in self.fbo.iter().zip(tex) {
++                gl::BindFramebuffer(gl::FRAMEBUFFER, *f);
++                gl::FramebufferTexture2D(
++                    gl::FRAMEBUFFER,
++                    gl::COLOR_ATTACHMENT0,
++                    gl::TEXTURE_2D,
++                    t,
++                    0,
++                );
++            }
++            gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
++            gl::DeleteTextures(2, self.tex.as_ptr());
++        }
++        self.tex = tex;
++        self.size = (w, h);
++        self.primed = false;
++    }
++
+     pub fn respond(&mut self, game: gl::types::GLuint, keep: [f32; 2], quad: &Quad) {
+         self.draw(game, self.tex[self.shown], keep, quad);
+     }
+@@ -109,7 +139,7 @@ impl Ghost {
+             gl::GetIntegerv(gl::FRAMEBUFFER_BINDING, &mut fb);
+             gl::GetIntegerv(gl::VIEWPORT, view.as_mut_ptr());
+             gl::BindFramebuffer(gl::FRAMEBUFFER, self.fbo[next]);
+-            gl::Viewport(0, 0, SRC_W as i32, SRC_H as i32);
++            gl::Viewport(0, 0, self.size.0 as i32, self.size.1 as i32);
+             gl::UseProgram(self.prog);
+             gl::Uniform2f(self.u_keep, keep[0], keep[1]);
+             gl::ActiveTexture(gl::TEXTURE1);
 diff --git a/crates/slot-gfx/src/pipeline.rs b/crates/slot-gfx/src/pipeline.rs
-index 5786700..34d3e4e 100644
+index bdd7ac5..8723169 100644
 --- a/crates/slot-gfx/src/pipeline.rs
 +++ b/crates/slot-gfx/src/pipeline.rs
-@@ -15,6 +15,9 @@ const FULL: [f32; 4] = [0.0, 0.0, OUT_W as f32, OUT_H as f32];
- pub struct GamePass {
-     prog: gl::types::GLuint,
-     game: gl::types::GLuint,
+@@ -21,6 +21,9 @@ pub struct GamePass {
+     blend: FrameBlend,
+     lcd: Lcd,
+     ghost: Ghost,
 +    canvas: (u32, u32),
 +    refused: bool,
 +    u_src: gl::types::GLint,
      u_rect: gl::types::GLint,
      u_bright: gl::types::GLint,
      u_uv: gl::types::GLint,
-@@ -49,15 +52,12 @@ impl GamePass {
+@@ -57,15 +60,12 @@ impl GamePass {
              crate::gl::gray_format(),
              Some(&[255]),
          );
@@ -86,17 +151,17 @@ index 5786700..34d3e4e 100644
              gl::Uniform2f(
                  crate::gl::uniform_location(prog, "u_target"),
                  OUT_W as f32,
-@@ -76,6 +76,9 @@ impl GamePass {
-         Ok(GamePass {
-             prog,
-             game,
+@@ -89,6 +89,9 @@ impl GamePass {
+             blend: FrameBlend::Off,
+             lcd: Lcd::Gba,
+             ghost: Ghost::new()?,
 +            canvas: (SRC_W, SRC_H),
 +            refused: false,
 +            u_src,
              u_rect,
              u_bright,
              u_uv,
-@@ -175,10 +178,39 @@ impl GamePass {
+@@ -224,10 +227,43 @@ impl GamePass {
          self.src = rect;
      }
  
@@ -109,18 +174,22 @@ index 5786700..34d3e4e 100644
 +            return;
 +        }
 +        let blank = vec![0u8; w as usize * h as usize * 4];
-+        let tex = crate::gl::texture(w, h, gl::NEAREST, gl::CLAMP_TO_EDGE, gl::BGRA, Some(&blank));
-+        // SAFETY: the GL context is current here, self.game is this pass's own texture and u_src is self.prog's.
++        let game = [0, 1].map(|_| {
++            crate::gl::texture(w, h, gl::NEAREST, gl::CLAMP_TO_EDGE, gl::BGRA, Some(&blank))
++        });
++        // SAFETY: the GL context is current here, self.game are this pass's own textures and u_src is self.prog's.
 +        unsafe {
-+            gl::DeleteTextures(1, &self.game);
++            gl::DeleteTextures(2, self.game.as_ptr());
 +            gl::UseProgram(self.prog);
 +            gl::Uniform2f(self.u_src, w as f32, h as f32);
 +        }
-+        self.game = tex;
++        self.game = game;
 +        self.canvas = (w, h);
++        self.ghost.resize(w, h);
++        self.cut();
 +    }
 +
-     pub fn upload(&mut self, xrgb8888: &[u8]) {
+     pub fn upload(&mut self, xrgb8888: &[u8], quad: &Quad) {
 -        if xrgb8888.len() < (SRC_W * SRC_H * 4) as usize {
 +        let (w, h) = self.canvas;
 +        if xrgb8888.len() != w as usize * h as usize * 4 {
@@ -134,10 +203,10 @@ index 5786700..34d3e4e 100644
              return;
          }
 +        self.refused = false;
-         unsafe {
-             gl::BindTexture(gl::TEXTURE_2D, self.game);
-             gl::PixelStorei(gl::UNPACK_ALIGNMENT, 1);
-@@ -187,8 +219,8 @@ impl GamePass {
+         let last = self.game[self.at];
+         self.at = 1 - self.at;
+         let game = self.game[self.at];
+@@ -240,8 +276,8 @@ impl GamePass {
                  0,
                  0,
                  0,
@@ -148,7 +217,7 @@ index 5786700..34d3e4e 100644
                  gl::BGRA,
                  gl::UNSIGNED_BYTE,
                  xrgb8888.as_ptr() as *const std::ffi::c_void,
-@@ -199,7 +231,7 @@ impl GamePass {
+@@ -257,7 +293,7 @@ impl GamePass {
      pub fn draw(&self, quad: &Quad) {
          let src = match self.effect {
              ScreenEffect::Grid if self.layout == FULL => {
@@ -157,7 +226,7 @@ index 5786700..34d3e4e 100644
              }
              _ => self.src,
          };
-@@ -255,9 +287,9 @@ fn placed_in(frame: (f32, f32, f32, f32), layout: [f32; 4]) -> (f32, f32, f32, f
+@@ -318,9 +354,9 @@ fn placed_in(frame: (f32, f32, f32, f32), layout: [f32; 4]) -> (f32, f32, f32, f
      (lx + x * sx, ly + y * sy, w * sx, h * sy)
  }
  
@@ -742,10 +811,10 @@ index 19958ad..97bb43a 100644
 +    }
  }
 diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
-index 8c981e0..aa44f62 100644
+index dfb4293..f39fe7e 100644
 --- a/crates/slot/src/app.rs
 +++ b/crates/slot/src/app.rs
-@@ -3927,6 +3927,7 @@ impl App {
+@@ -4155,6 +4155,7 @@ impl App {
          let platform = self.playing_platform();
          video_mode::picture_for(
              platform,
@@ -753,7 +822,7 @@ index 8c981e0..aa44f62 100644
              self.video_mode,
              self.drawn_scale(platform),
              self.resolved_stretch(platform),
-@@ -3964,7 +3965,7 @@ impl App {
+@@ -4192,7 +4193,7 @@ impl App {
              return slot_gfx::game_layout(self.panel, platform.picture(), sizing);
          }
          let picture = match source == WHOLE_TEXTURE {
@@ -762,16 +831,17 @@ index 8c981e0..aa44f62 100644
              false => platform.picture(),
          };
          slot_gfx::game_layout(self.panel, picture, sizing)
-@@ -3977,10 +3978,16 @@ impl App {
+@@ -4205,10 +4206,16 @@ impl App {
          scale: Scale,
          stretch: Stretch,
      ) -> (bool, [i32; 4]) {
 -        let (sizing, source) = video_mode::picture_for(platform, mode, scale, stretch);
-+        let (sizing, source) = video_mode::picture_for(platform, self.core.canvas(), mode, scale, stretch);
++        let (sizing, source) =
++            video_mode::picture_for(platform, self.core.canvas(), mode, scale, stretch);
          let layout = self.layout_of(platform, sizing, source);
-         let (_, crop) =
+-        let (_, crop) =
 -            video_mode::picture_for(platform, VideoMode::Actual, Scale::Integer, stretch);
-+            video_mode::picture_for(
++        let (_, crop) = video_mode::picture_for(
 +            platform,
 +            self.core.canvas(),
 +            VideoMode::Actual,
@@ -781,7 +851,7 @@ index 8c981e0..aa44f62 100644
          let [rx, ry, rw, rh] = layout.rect;
          let at = |from: f32, len: f32, off: f32, src: f32, size: f32| {
              ((from + (off - src) / len * size) * 100.0).round() as i32
-@@ -4497,7 +4504,7 @@ impl App {
+@@ -4766,7 +4773,7 @@ impl App {
  
      pub fn picture_rect(&self) -> [f32; 4] {
          let (w, h) = self.platform.picture();
@@ -791,10 +861,10 @@ index 8c981e0..aa44f62 100644
          [x / sw, y / sh, (x + w as f32) / sw, (y + h as f32) / sh]
      }
 diff --git a/crates/slot/src/core.rs b/crates/slot/src/core.rs
-index 1077aee..262a128 100644
+index c087ed2..e30e403 100644
 --- a/crates/slot/src/core.rs
 +++ b/crates/slot/src/core.rs
-@@ -70,7 +70,7 @@ pub fn open_core(
+@@ -67,7 +67,7 @@ pub fn open_core(
          None => {
              report_missing(core, &paths);
              Opened {
@@ -803,16 +873,16 @@ index 1077aee..262a128 100644
                  named: false,
              }
          }
-@@ -131,7 +131,7 @@ pub fn open_core_for_palette(
-     )
-     .unwrap_or_else(|| {
+@@ -117,7 +117,7 @@ pub fn open_core_for_palette(
+ ) -> Box<dyn RetroCore> {
+     open_named(root, core, platform, serial, colour, palette, None, paths).unwrap_or_else(|| {
          report_missing(core, paths);
 -        Box::new(MockCore::new())
 +        Box::new(MockCore::sized(core.canvas()))
      })
  }
  
-@@ -155,6 +155,8 @@ fn open_named(
+@@ -140,6 +140,8 @@ fn open_named(
          }
          match LibretroCore::open_preset(path, &bios, &saves, init_options(core)) {
              Ok(mut opened) => {
@@ -822,10 +892,10 @@ index 1077aee..262a128 100644
                      &mut opened,
                      core,
 diff --git a/crates/slot/src/emu.rs b/crates/slot/src/emu.rs
-index b1d51d2..3936c29 100644
+index 05c4c1d..8da828c 100644
 --- a/crates/slot/src/emu.rs
 +++ b/crates/slot/src/emu.rs
-@@ -166,7 +166,9 @@ impl EmuHandle {
+@@ -190,7 +190,9 @@ impl EmuHandle {
      ) -> Self {
          let rumble = core.rumble();
          let link = core.net();
@@ -836,7 +906,7 @@ index b1d51d2..3936c29 100644
          let frames = Frames::new((w * h * 4) as usize);
          let shared = Arc::new(Shared {
              input: AtomicU16::new(0),
-@@ -992,7 +994,8 @@ impl Worker {
+@@ -1026,7 +1028,8 @@ impl Worker {
                  let _ = reply.send(core.save_ram());
              }
              Cmd::Thumb(reply) => {
@@ -847,10 +917,10 @@ index b1d51d2..3936c29 100644
              Cmd::BeginLink(client_id, t) => {
                  self.shared.link_lost.store(false, Ordering::Relaxed);
 diff --git a/crates/slot/src/frontend.rs b/crates/slot/src/frontend.rs
-index 3cbf3a1..13887ad 100644
+index 77e57c8..eb29435 100644
 --- a/crates/slot/src/frontend.rs
 +++ b/crates/slot/src/frontend.rs
-@@ -1130,6 +1130,8 @@ impl Frontend {
+@@ -1261,6 +1261,8 @@ impl Frontend {
          compositor.set_shake(self.session.app().screen_shake());
          compositor.set_screen_power(self.session.app().screen_power());
          compositor.set_screen_footer(self.session.app().screen_footer());
@@ -860,17 +930,17 @@ index 3cbf3a1..13887ad 100644
          compositor.set_game_layout(self.session.app().game_layout());
          compositor.set_placeholder_bezel(self.session.app().placeholder_bezel());
 diff --git a/crates/slot/src/lib.rs b/crates/slot/src/lib.rs
-index 9bb164d..f629dc3 100644
+index d6456df..9090088 100644
 --- a/crates/slot/src/lib.rs
 +++ b/crates/slot/src/lib.rs
-@@ -71,6 +71,7 @@ pub mod studio_view;
+@@ -73,6 +73,7 @@ pub mod studio;
+ pub mod studio_faces;
+ pub mod studio_view;
  pub mod thumb;
++pub mod thumb_sized;
  pub mod unwrap_scene;
  pub mod update;
-+pub mod thumb_sized;
  pub mod video_mode;
- pub mod wallpaper;
- pub mod wifi;
 diff --git a/crates/slot/src/thumb.rs b/crates/slot/src/thumb.rs
 index 66e6898..3f0a409 100644
 --- a/crates/slot/src/thumb.rs
@@ -1074,7 +1144,7 @@ index 0000000..4393f80
 +    );
 +}
 diff --git a/crates/slot/tests/nes_fceumm.rs b/crates/slot/tests/nes_fceumm.rs
-index c13ffa5..79dde0a 100644
+index c13ffa5..9db9252 100644
 --- a/crates/slot/tests/nes_fceumm.rs
 +++ b/crates/slot/tests/nes_fceumm.rs
 @@ -7,7 +7,7 @@ use common::core_lock;
@@ -1086,19 +1156,27 @@ index c13ffa5..79dde0a 100644
  
  const OVERSCAN_KEYS: [&str; 4] = [
      "fceumm_overscan_h_left",
-@@ -44,9 +44,9 @@ fn base_geometry(dylib: &Path) -> (u32, u32) {
+@@ -44,9 +44,17 @@ fn base_geometry(dylib: &Path) -> (u32, u32) {
  
  fn loaded_geometry(dylib: &Path, rom: &str, tweak: impl FnOnce(&mut LibretroCore)) -> (u32, u32) {
      let mut core = LibretroCore::open(dylib).expect("open fceumm");
 -    apply_core_options(&mut core, Core::Fceumm, "auto", false, false, None);
-+    apply_core_options(&mut core, Core::Fceumm, Platform::Nes, "auto", false, false, None);
++    apply_core_options(
++        &mut core,
++        Core::Fceumm,
++        Platform::Nes,
++        "auto",
++        false,
++        false,
++        None,
++    );
      tweak(&mut core);
 -    core.load(&nes_rom(rom))
 +    core.load(&nes_rom(rom, false))
          .expect("fceumm refused the generated cart");
      for _ in 0..3 {
          core.run_frame(ButtonMask::default());
-@@ -62,7 +62,7 @@ fn slots_own_open_path_runs_a_nes_cart_on_fceumm() {
+@@ -62,7 +70,7 @@ fn slots_own_open_path_runs_a_nes_cart_on_fceumm() {
      };
      let d = common::tmp_root_with_real_carts(&[]);
      let mut core = open_core_for(d.path(), Core::Fceumm, "auto", false, &[dylib]);
@@ -1107,13 +1185,21 @@ index c13ffa5..79dde0a 100644
          .expect("fceumm refused the generated cart");
      for _ in 0..5 {
          core.run_frame(ButtonMask::default());
-@@ -83,8 +83,8 @@ fn fceumm_is_told_to_show_the_whole_picture() {
+@@ -83,8 +91,16 @@ fn fceumm_is_told_to_show_the_whole_picture() {
          return;
      };
      let mut core = LibretroCore::open(&dylib).expect("open fceumm");
 -    apply_core_options(&mut core, Core::Fceumm, "auto", false, false, None);
 -    core.load(&nes_rom("fceumm_overscan.nes"))
-+    apply_core_options(&mut core, Core::Fceumm, Platform::Nes, "auto", false, false, None);
++    apply_core_options(
++        &mut core,
++        Core::Fceumm,
++        Platform::Nes,
++        "auto",
++        false,
++        false,
++        None,
++    );
 +    core.load(&nes_rom("fceumm_overscan.nes", false))
          .expect("fceumm refused the generated cart");
      for _ in 0..3 {

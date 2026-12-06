@@ -13,14 +13,14 @@ Subject: [PATCH] input
  crates/slot-store/src/platform_policy.rs |  18 +-
  crates/slot-store/tests/snes_platform.rs |   5 +-
  crates/slot-ui/src/quick_menu.rs         |  14 +-
- crates/slot/src/app.rs                   |   9 +-
- crates/slot/src/emu.rs                   |  24 ++-
+ crates/slot/src/app.rs                   |  10 +-
+ crates/slot/src/emu.rs                   |  19 +-
  crates/slot/src/input/bind.rs            |   4 +-
  crates/slot/src/input/mask.rs            |   4 +
  crates/slot/src/input/mod.rs             |   1 +
  crates/slot/src/input/raw_buttons.rs     |  42 ++++
  crates/slot/src/lib.rs                   |   1 +
- crates/slot/src/session.rs               |   7 +-
+ crates/slot/src/session.rs               |   6 +-
  crates/slot/src/snes_input.rs            |  20 ++
  crates/slot/tests/input_common/mod.rs    |  27 +++
  crates/slot/tests/select_x_gba.rs        | 106 +++++++++
@@ -29,7 +29,7 @@ Subject: [PATCH] input
  crates/slot/tests/snes_select.rs         | 263 +++++++++++++++++++++++
  crates/slot/tests/snes_shoulders.rs      |  30 +++
  crates/slot/tests/snes_then_gba.rs       | 125 +++++++++++
- 24 files changed, 903 insertions(+), 30 deletions(-)
+ 24 files changed, 904 insertions(+), 24 deletions(-)
  create mode 100644 crates/slot-retro/src/turbo_mode.rs
  create mode 100644 crates/slot-retro/tests/snes_turbo.rs
  create mode 100644 crates/slot/src/input/raw_buttons.rs
@@ -240,7 +240,7 @@ index 2ea6532..fba322b 100644
 +    assert!(Platform::Nes.owns_shoulders());
  }
 diff --git a/crates/slot-ui/src/quick_menu.rs b/crates/slot-ui/src/quick_menu.rs
-index 41863c1..62bee52 100644
+index 961109a..2c23122 100644
 --- a/crates/slot-ui/src/quick_menu.rs
 +++ b/crates/slot-ui/src/quick_menu.rs
 @@ -139,7 +139,7 @@ pub enum QuickRow {
@@ -252,16 +252,16 @@ index 41863c1..62bee52 100644
      GbaOverlay,
      GbOverlay,
      GbcOverlay,
-@@ -147,7 +147,7 @@ pub enum QuickRow {
+@@ -149,7 +149,7 @@ pub enum QuickRow {
  }
  
  impl QuickRow {
--    pub const ALL: [QuickRow; 133 + cfg!(feature = "nds") as usize] = [
-+    pub const ALL: [QuickRow; 134 + cfg!(feature = "nds") as usize] = [
+-    pub const ALL: [QuickRow; 135 + cfg!(feature = "nds") as usize] = [
++    pub const ALL: [QuickRow; 136 + cfg!(feature = "nds") as usize] = [
          QuickRow::FastForward,
          QuickRow::FastForwardSound,
          QuickRow::Screen,
-@@ -278,7 +278,7 @@ impl QuickRow {
+@@ -280,7 +280,7 @@ impl QuickRow {
          QuickRow::RommPair,
          QuickRow::RommStatus,
          QuickRow::RommPairedServer,
@@ -270,7 +270,7 @@ index 41863c1..62bee52 100644
          QuickRow::GbaOverlay,
          QuickRow::GbOverlay,
          QuickRow::GbcOverlay,
-@@ -398,6 +398,7 @@ impl QuickRow {
+@@ -405,6 +405,7 @@ impl QuickRow {
          QuickRow::ScShaderNext,
          QuickRow::ScSunlightDown,
          QuickRow::ScSunlightUp,
@@ -278,7 +278,7 @@ index 41863c1..62bee52 100644
      ];
  
      pub const SCREEN: [QuickRow; 4] = [
-@@ -775,7 +776,8 @@ impl QuickRow {
+@@ -784,7 +785,8 @@ impl QuickRow {
              | QuickRow::ScSunlightUp
              | QuickRow::ScSunlightDown
              | QuickRow::ScReset
@@ -288,7 +288,7 @@ index 41863c1..62bee52 100644
              QuickRow::ShelfPrev
              | QuickRow::ShelfNext
              | QuickRow::ShelfFavorite
-@@ -891,10 +893,10 @@ impl QuickRow {
+@@ -902,10 +904,10 @@ impl QuickRow {
              QuickRow::ScFastForward => Shortcut::FastForward,
              QuickRow::ScFastForwardToggle => Shortcut::FastForwardToggle,
              QuickRow::ScRewind => Shortcut::Rewind,
@@ -302,19 +302,20 @@ index 41863c1..62bee52 100644
          })
      }
 diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
-index bedfda5..3a73350 100644
+index 764dc31..27ae8b8 100644
 --- a/crates/slot/src/app.rs
 +++ b/crates/slot/src/app.rs
-@@ -2590,7 +2590,7 @@ impl App {
+@@ -2736,6 +2736,9 @@ impl App {
          if !self.left_stick {
              hidden.push(QuickRow::LeftStick);
          }
--        if !self.state.turbo {
-+        if !self.state.turbo || self.playing_platform().passes_xy_through() {
-             hidden.extend([QuickRow::GameTurboA, QuickRow::GameTurboB]);
-         }
++        if self.playing_platform().passes_xy_through() {
++            hidden.extend([QuickRow::GameTurboA, QuickRow::GameTurboB]);
++        }
          if !self.has_states || self.link_active() {
-@@ -2893,7 +2893,7 @@ impl App {
+             hidden.push(QuickRow::States);
+         }
+@@ -3038,7 +3041,7 @@ impl App {
              | QuickRow::ScSunlightUp
              | QuickRow::ScSunlightDown
              | QuickRow::ScReset
@@ -323,7 +324,7 @@ index bedfda5..3a73350 100644
              | QuickRow::Controls
              | QuickRow::ControlsShelf
              | QuickRow::ControlsCollections
-@@ -5228,6 +5228,7 @@ impl App {
+@@ -6286,6 +6289,7 @@ impl App {
                  {
                      self.set_picture(VideoMode::Actual)
                  }
@@ -331,7 +332,7 @@ index bedfda5..3a73350 100644
                  Action::Eject => self.eject(),
                  Action::GameMenu => self.game_menu_shortcut(),
                  Action::QuickMenu => self.tap_in_game_menu(Some(QuickRow::PLAY[0])),
-@@ -5560,7 +5561,7 @@ impl App {
+@@ -6696,7 +6700,7 @@ impl App {
              | QuickRow::ScSunlightUp
              | QuickRow::ScSunlightDown
              | QuickRow::ScReset
@@ -340,7 +341,7 @@ index bedfda5..3a73350 100644
              | QuickRow::LidOff => {}
          }
      }
-@@ -5877,7 +5878,7 @@ impl App {
+@@ -7010,7 +7014,7 @@ impl App {
              | QuickRow::ScSunlightUp
              | QuickRow::ScSunlightDown
              | QuickRow::ScReset
@@ -350,35 +351,37 @@ index bedfda5..3a73350 100644
              | QuickRow::ControlsShelf
              | QuickRow::ControlsCollections
 diff --git a/crates/slot/src/emu.rs b/crates/slot/src/emu.rs
-index 56e603a..b9cbcf4 100644
+index 6b948a9..04457a5 100644
 --- a/crates/slot/src/emu.rs
 +++ b/crates/slot/src/emu.rs
-@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
+@@ -6,7 +6,9 @@ use std::thread::JoinHandle;
+ use std::time::{Duration, Instant};
  
  use crate::cable::{self, Cable};
- use slot_retro::{
--    mask_for, ButtonMask, Link, LinkChannel, RetroCore, Rumble, NETPACKET_RELIABLE,
+-use slot_retro::{mask_for, ButtonMask, Link, LinkChannel, RetroCore, Rumble, NETPACKET_RELIABLE};
++use slot_retro::{
 +    mask_for, ButtonMask, Link, LinkChannel, RetroCore, Rumble, TurboMode, NETPACKET_RELIABLE,
- };
++};
  
  use crate::audio::Ring;
-@@ -100,6 +100,7 @@ struct Shared {
+ use crate::av_rate;
+@@ -97,6 +99,7 @@ struct Shared {
+     state: AtomicU8,
      rewind: AtomicBool,
      rewind_fill: AtomicU8,
-     turbo: AtomicBool,
 +    pass_through: AtomicBool,
      recording: AtomicBool,
      stop: AtomicBool,
      volume: AtomicU8,
-@@ -180,6 +181,7 @@ impl EmuHandle {
+@@ -203,6 +206,7 @@ impl EmuHandle {
+             state: AtomicU8::new(CoreState::Loading as u8),
              rewind: AtomicBool::new(false),
              rewind_fill: AtomicU8::new(0),
-             turbo: AtomicBool::new(true),
 +            pass_through: AtomicBool::new(false),
              recording: AtomicBool::new(true),
              stop: AtomicBool::new(false),
              volume: AtomicU8::new(100),
-@@ -389,6 +391,14 @@ impl EmuHandle {
+@@ -423,6 +427,13 @@ impl EmuHandle {
          self.shared.rewind.store(on, Ordering::Relaxed);
      }
  
@@ -389,24 +392,17 @@ index 56e603a..b9cbcf4 100644
 +    pub fn passes_through(&self) -> bool {
 +        self.shared.pass_through.load(Ordering::Relaxed)
 +    }
-+
-     pub fn set_turbo(&self, on: bool) {
-         self.shared.turbo.store(on, Ordering::Relaxed);
+     pub fn set_rewind_recording(&self, on: bool) {
+         self.shared.recording.store(on, Ordering::Relaxed);
      }
-@@ -748,11 +758,13 @@ impl Worker {
+@@ -779,7 +790,11 @@ impl Worker {
                      ran += 1;
                      let last = ran >= ceiling
                          || (speed == Speed::Fast && cost.last(began.elapsed(), budget));
--                    let input = match self.shared.turbo.load(Ordering::Relaxed) {
--                        true => mask_for(core.takes_xy(), input, turbo_frame),
--                        false if core.takes_xy() => input,
--                        false => input.without_turbo(),
--                    };
-+                    let input = input.apply(
-+                        TurboMode::from_flags(
-+                            self.shared.pass_through.load(Ordering::Relaxed) || core.takes_xy(),
-+                            self.shared.turbo.load(Ordering::Relaxed),
-+                        ),
+-                    let input = mask_for(core.takes_xy(), input, turbo_frame);
++                    let input = mask_for(
++                        self.shared.pass_through.load(Ordering::Relaxed) || core.takes_xy(),
++                        input,
 +                        turbo_frame,
 +                    );
                      turbo_frame = turbo_frame.wrapping_add(1);
@@ -504,10 +500,10 @@ index 0000000..4687249
 +    }
 +}
 diff --git a/crates/slot/src/lib.rs b/crates/slot/src/lib.rs
-index 9005877..3e45899 100644
+index 5fbbba7..3273cec 100644
 --- a/crates/slot/src/lib.rs
 +++ b/crates/slot/src/lib.rs
-@@ -65,6 +65,7 @@ pub mod screen;
+@@ -69,6 +69,7 @@ pub mod server;
  pub mod session;
  pub mod shot_loader;
  pub mod shot_writer;
@@ -516,19 +512,18 @@ index 9005877..3e45899 100644
  pub mod studio;
  pub mod studio_faces;
 diff --git a/crates/slot/src/session.rs b/crates/slot/src/session.rs
-index c93b6a5..ba1d558 100644
+index 3abd147..98a53b9 100644
 --- a/crates/slot/src/session.rs
 +++ b/crates/slot/src/session.rs
-@@ -220,7 +220,7 @@ impl Session {
-                     contexts: Contexts::ALL,
+@@ -240,6 +240,7 @@ impl Session {
                  },
              );
--        }
-+        }crate::snes_input::keep_applicable(&mut entries, self.app.playing_platform());
+         }
++        crate::snes_input::keep_applicable(&mut entries, self.app.playing_platform());
          if self.app.repair_offered() {
              let chord = Chord {
                  modifier: Some(Mod::Select),
-@@ -273,7 +273,9 @@ impl Session {
+@@ -292,7 +293,9 @@ impl Session {
              self.pad.apply(Action::GbaUp(btn));
          }
          if let Some(emu) = &self.emu {
@@ -539,14 +534,14 @@ index c93b6a5..ba1d558 100644
              if trace() && mask.0 != self.sent {
                  eprintln!("slot: pad {:#06x}", mask.0);
              }
-@@ -665,6 +667,7 @@ impl Session {
-         self.app.set_resume_unread(resume_unread);
+@@ -682,6 +685,7 @@ impl Session {
          emu.set_volume(self.app.output_volume());
          emu.set_driven(self.driven);
+         emu.set_fixed_present(self.fixed_present);
 +        emu.set_pass_through(loaded.platform.passes_xy_through());
          self.app.set_snapshot(Box::new(emu.snapshot()));
          self.emu = Some(emu);
-         self.sunlight_sent = None;
+         self.launches += 1;
 diff --git a/crates/slot/src/snes_input.rs b/crates/slot/src/snes_input.rs
 new file mode 100644
 index 0000000..5e5659a

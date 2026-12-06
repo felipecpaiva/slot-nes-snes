@@ -158,6 +158,15 @@ ms (1.14x the median, limit 1.1x) and one present is 25.67 ms (1.53x the period,
 other window's p99 is 17.3 to 17.8 ms. The 35.14 ms present is the eject at the end of the run. Likely
 a level load (CD read) under the scripted input; to confirm with the 10-minute run.
 
+### PS1 Crop (ADR 0113)
+
+Set the PlayStation Picture row to Crop, play each title for a minute and look at the screen edges.
+
+| Check | Title | Result | Date | Zip version |
+|---|---|---|---|---|
+| Crop has no top or bottom border | Castlevania: Symphony of the Night | | | |
+| A full-screen game is not cut | Ridge Racer | | | |
+
 ## PAL pacing (issue 66, ADR 0071)
 
 Checks that a PAL game runs at its own 50 fps with its own pitch and no audio cost. Pick titles the

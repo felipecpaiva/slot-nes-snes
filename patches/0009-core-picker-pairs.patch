@@ -6,7 +6,7 @@ Subject: [PATCH] core-picker-pairs
 (cherry picked from commit 6daa0855b868641b43fcedbb5dae9d1720c6db74)
 ---
  crates/slot-store/src/core.rs            |  16 +-
- crates/slot-store/src/core_policy.rs     |  26 +-
+ crates/slot-store/src/core_policy.rs     |  21 +-
  crates/slot-store/src/platform_policy.rs |   3 +-
  crates/slot-store/tests/core_pairs.rs    |  24 ++
  crates/slot-store/tests/snes_platform.rs |   9 +-
@@ -16,16 +16,15 @@ Subject: [PATCH] core-picker-pairs
  crates/slot/src/frontend.rs              |  14 +-
  crates/slot/src/lib.rs                   |   1 +
  crates/slot/tests/alt_cores.rs           | 131 ++++++++++
- crates/slot/tests/gpsp.rs                |   2 +-
  crates/slot/tests/nes_core_picker.rs     | 319 +++++++++++++++++++++++
- 13 files changed, 580 insertions(+), 17 deletions(-)
+ 12 files changed, 574 insertions(+), 16 deletions(-)
  create mode 100644 crates/slot-store/tests/core_pairs.rs
  create mode 100644 crates/slot/src/core_faces.rs
  create mode 100644 crates/slot/tests/alt_cores.rs
  create mode 100644 crates/slot/tests/nes_core_picker.rs
 
 diff --git a/crates/slot-store/src/core.rs b/crates/slot-store/src/core.rs
-index 6f74db7..7964439 100644
+index 7dfd4bc..49928f9 100644
 --- a/crates/slot-store/src/core.rs
 +++ b/crates/slot-store/src/core.rs
 @@ -13,6 +13,8 @@ pub enum Core {
@@ -64,21 +63,23 @@ index 6f74db7..7964439 100644
              #[cfg(feature = "nds")]
              "dsperate" => Some(Core::Dsperate),
              _ => None,
-@@ -80,11 +88,11 @@ impl Core {
+@@ -80,13 +88,13 @@ impl Core {
                  Platform::Gb | Platform::Gbc => true,
                  Platform::Gba | Platform::Gbav | Platform::Nes => false,
              },
 -            Core::Fceumm => match platform {
 +            Core::Fceumm | Core::Nestopia => match platform {
                  Platform::Nes => true,
-                 Platform::Gba | Platform::Gbav | Platform::Gb | Platform::Gbc | Platform::Snes => false,
+                 Platform::Gba | Platform::Gbav | Platform::Gb | Platform::Gbc | Platform::Snes => {
+                     false
+                 }
              },
 -            Core::Snes9x => match platform {
 +            Core::Snes9x | Core::Snes9x2005Plus => match platform {
                  Platform::Snes => true,
                  Platform::Gba | Platform::Gb | Platform::Gbc | Platform::Nes => false,
              },
-@@ -97,8 +105,8 @@ impl Core {
+@@ -99,8 +107,8 @@ impl Core {
          match platform {
              Platform::Gba | Platform::Gbav => [Core::Mgba, Core::Gpsp],
              Platform::Gb | Platform::Gbc => [Core::Mgba, Core::Gambatte],
@@ -90,26 +91,26 @@ index 6f74db7..7964439 100644
              Platform::Nds => [Core::Dsperate, Core::Dsperate],
          }
 diff --git a/crates/slot-store/src/core_policy.rs b/crates/slot-store/src/core_policy.rs
-index c855e71..091ed9b 100644
+index d41a806..118d102 100644
 --- a/crates/slot-store/src/core_policy.rs
 +++ b/crates/slot-store/src/core_policy.rs
-@@ -1,7 +1,14 @@
+@@ -1,12 +1,14 @@
  use crate::core::Core;
  
  impl Core {
--    pub const EVERY: [Core; 4] = [Core::Mgba, Core::Gpsp, Core::Gambatte, Core::Fceumm, Core::Snes9x];
+-    pub const EVERY: [Core; 4] = [
 +    pub const EVERY: [Core; 6] = [
-+        Core::Mgba,
-+        Core::Gpsp,
-+        Core::Gambatte, Core::Fceumm,
-+        Core::Snes9x,
+         Core::Mgba,
+         Core::Gpsp,
+         Core::Gambatte,
+         Core::Fceumm,
+         Core::Snes9x,
 +        Core::Nestopia,
 +        Core::Snes9x2005Plus,
-+    ];
+     ];
  
      pub fn option_prefix(self) -> &'static str {
-         match self {
-@@ -10,13 +17,24 @@ impl Core {
+@@ -16,13 +18,24 @@ impl Core {
              Core::Gambatte => "gambatte",
              Core::Fceumm => "fceumm",
              Core::Snes9x => "snes9x",
@@ -136,7 +137,7 @@ index c855e71..091ed9b 100644
          }
      }
  
-@@ -28,7 +46,7 @@ impl Core {
+@@ -34,7 +47,7 @@ impl Core {
      pub fn has_colour_correction(self) -> bool {
          match self {
              Core::Mgba | Core::Gpsp | Core::Gambatte => true,
@@ -217,10 +218,10 @@ index fba322b..f43156b 100644
  
  #[test]
 diff --git a/crates/slot/src/core.rs b/crates/slot/src/core.rs
-index 44650cf..f229fd3 100644
+index d0edefd..7c6fbf8 100644
 --- a/crates/slot/src/core.rs
 +++ b/crates/slot/src/core.rs
-@@ -240,7 +240,7 @@ pub fn colour_option(
+@@ -225,7 +225,7 @@ pub fn colour_option(
                  "GBC only"
              },
          )),
@@ -297,7 +298,7 @@ index 608db1a..d970b55 100644
          self.started.get_or_insert(now);
      }
 diff --git a/crates/slot/src/frontend.rs b/crates/slot/src/frontend.rs
-index 13887ad..1abc7b3 100644
+index eb29435..b4682c4 100644
 --- a/crates/slot/src/frontend.rs
 +++ b/crates/slot/src/frontend.rs
 @@ -26,6 +26,7 @@ use crate::app::{App, LinkRow, Phase, UpdateCart, UpdateScene};
@@ -308,7 +309,7 @@ index 13887ad..1abc7b3 100644
  use crate::face_builder::FaceBuilder;
  use crate::label_cache::{self, Rebuild};
  use crate::link_art_builder::LinkArtBuilder;
-@@ -57,6 +58,7 @@ pub struct Frontend {
+@@ -60,6 +61,7 @@ pub struct Frontend {
      core_asked: Option<(Console, String)>,
      core_tex: CoreTextures,
      core_built: Option<(Console, String)>,
@@ -316,7 +317,7 @@ index 13887ad..1abc7b3 100644
      undo_tex: Option<TexId>,
      switcher: Switcher,
      guide_page: GuidePage,
-@@ -577,6 +579,7 @@ impl Frontend {
+@@ -643,6 +645,7 @@ impl Frontend {
              core_asked: None,
              core_tex: CoreTextures::default(),
              core_built: None,
@@ -324,7 +325,7 @@ index 13887ad..1abc7b3 100644
              undo_tex: None,
              switcher: Switcher::default(),
              guide_page: GuidePage::default(),
-@@ -1005,7 +1008,9 @@ impl Frontend {
+@@ -1088,7 +1091,9 @@ impl Frontend {
              legend_light,
              descriptions,
          });
@@ -335,7 +336,7 @@ index 13887ad..1abc7b3 100644
          app.set_core_gb_part_faces(gb_sockets, gb_chips, gb_blank);
          app.set_core_legend_faces(core_legend, core_legend_light);
          app.set_link_menu_faces(roles);
-@@ -1201,6 +1206,9 @@ impl Frontend {
+@@ -1345,6 +1350,9 @@ impl Frontend {
              &mut self.core_tex,
              &mut self.core_built,
          );
@@ -345,7 +346,7 @@ index 13887ad..1abc7b3 100644
          if !self.link_art_done {
              if let Some(art) = self.link_art.take() {
                  let mut up = |f: &slot_ui::CartFace| Sprite {
-@@ -1576,11 +1584,11 @@ impl UiFaces {
+@@ -1726,11 +1734,11 @@ impl UiFaces {
                  quick_description_face(&["Supports single button and MENU+button."]),
                  quick_description_face(&["Supports single button and two button chords."]),
              ],
@@ -360,10 +361,10 @@ index 13887ad..1abc7b3 100644
                  .map(|c| chip_face(Some(*c)))
                  .collect(),
 diff --git a/crates/slot/src/lib.rs b/crates/slot/src/lib.rs
-index f6fcbf4..a37d7c6 100644
+index 2634f31..26802ab 100644
 --- a/crates/slot/src/lib.rs
 +++ b/crates/slot/src/lib.rs
-@@ -19,6 +19,7 @@ pub mod cable;
+@@ -20,6 +20,7 @@ pub mod cable;
  pub mod card_log;
  pub mod cart_faces;
  pub mod core;
@@ -508,19 +509,6 @@ index 0000000..af9f24d
 +        assert!((hz - SNES_HZ).abs() < 1.0, "{name} reports {hz} Hz");
 +    }
 +}
-diff --git a/crates/slot/tests/gpsp.rs b/crates/slot/tests/gpsp.rs
-index 1ac3577..3b72114 100644
---- a/crates/slot/tests/gpsp.rs
-+++ b/crates/slot/tests/gpsp.rs
-@@ -221,7 +221,7 @@ fn both_cores_are_told_about_colour_correction_in_their_own_words() {
-             );
-         }
-         let theirs = match which {
--            Core::Mgba | Core::Fceumm | Core::Snes9x => "gpsp_color_correction",
-+            Core::Mgba | Core::Fceumm | Core::Nestopia | Core::Snes9x | Core::Snes9x2005Plus => "gpsp_color_correction",
-             Core::Gpsp => "mgba_color_correction",
-             Core::Gambatte => "gambatte_gbc_color_correction",
-         };
 diff --git a/crates/slot/tests/nes_core_picker.rs b/crates/slot/tests/nes_core_picker.rs
 new file mode 100644
 index 0000000..06edae3

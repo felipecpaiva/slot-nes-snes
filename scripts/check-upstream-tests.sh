@@ -90,20 +90,11 @@ for f in $(cd "$up" && find crates -path 'crates/*/tests/*' -type f | sort); do
 	cmp -s "$up/$f" "$ours/$f" && continue
 	case "$f" in
 	crates/slot-ui/tests/chrome.rs) prefix=Platform ;;
-	crates/slot/tests/render_canvas_fill.rs)
-		# The General page of this build has the CPU row, so the first row sits 26 pixels higher on the square panel.
-		perl -pe 's/ink\(&square, 40, 86\)/ink(&square, 40, 112)/' "$ours/$f" >"$tmp/x"
-		if [ "$(grep -c 'ink(&square, 40, 86)' "$ours/$f")" = 1 ] && cmp -s "$up/$f" "$tmp/x"; then
-			echo "upstream test code: $f uses the named exception (the first menu row sits at y 86 on the square panel, the General page has the CPU row)"
-		else
-			fail "$f differs beyond the first menu row's position"
-		fi
-		continue ;;
 	crates/slot/tests/fixtures/layout_golden.txt)
-		# The General page of this build has the CPU row, so its two settings-long-list frames hash differently.
-		perl -pe 's/^(settings-long-list 720x480 )2e84a58e8f076fd1$/${1}6abb8920e34235e5/; s/^(settings-long-list 640x480 )fe7a69f5bcbce253$/${1}c908e79e61a6067e/' "$ours/$f" >"$tmp/x"
+		# The General page of this build has the Shelf Order and CPU rows, so its two settings-long-list frames hash differently.
+		perl -pe 's/^(settings-long-list 720x480 )e8040a9453ee1c54$/${1}5c4c964f7d3e1675/; s/^(settings-long-list 640x480 )12c67ec0a93031da$/${1}b0c542138b8f8eff/' "$ours/$f" >"$tmp/x"
 		if cmp -s "$up/$f" "$tmp/x"; then
-			echo "upstream test code: $f uses the named exception (the two settings-long-list hashes, the General page has the CPU row)"
+			echo "upstream test code: $f uses the named exception (the two settings-long-list hashes, the General page has the Shelf Order and CPU rows)"
 		else
 			fail "$f differs beyond the two settings-long-list hashes"
 		fi
@@ -113,35 +104,24 @@ for f in $(cd "$up" && find crates -path 'crates/*/tests/*' -type f | sort); do
 		shaders='^[[:space:]]+shader_(nes|snes): Shader::Off,$'
 		if [ "$(grep -c 'cart_platform=pce' "$ours/$f")" = 1 ] && [ "$(grep -cE "$pce" "$ours/$f")" = 1 ] &&
 			[ "$(grep -cE "$shaders" "$ours/$f")" = 2 ] &&
-			[ "$(grep -c 'kid_shelf: "all".into(),' "$ours/$f")" = 1 ] &&
-			perl -0pe 's/(cart_platform=)pce(\\n", None\),\n)/$1nes$2/; s/(\n([ \t]+)shader_gb: Shader::Simpletex,\n)\2shader_nes: Shader::Off,\n\2shader_snes: Shader::Off,\n/$1/; s/(shelf_cart: None,\n)([ \t]+)overlay_gba: None,\n\2overlay_gb: None,\n\2overlay_gbc: None,\n\2shelf_mode: slot_store::ShelfMode::All,\n\2collection: None,\n\2gba_video: false,\n\2kid_mode: slot_store::KidMode::Off,\n\2kid_shelf: "all"\.into\(\),\n/$1/' "$ours/$f" >"$tmp/x" &&
+			perl -0pe 's/(cart_platform=)pce(\\n", None\),\n)/$1nes$2/; s/(\n([ \t]+)shader_gb: Shader::Simpletex,\n)\2shader_nes: Shader::Off,\n\2shader_snes: Shader::Off,\n/$1/' "$ours/$f" >"$tmp/x" &&
 			cmp -s "$up/$f" "$tmp/x"; then
-			echo "upstream test code: $f uses the named exceptions (cart_platform=pce for cart_platform=nes, shader_nes and shader_snes in the full SlotState literal, and the eight fields upstream 1.15.2 added to SlotState that its own literal lacks)"
+			echo "upstream test code: $f uses the named exceptions (cart_platform=pce for cart_platform=nes, shader_nes and shader_snes in the full SlotState literal)"
 		else
 			fail "$f differs beyond the cart_platform=pce line and the two shader lines"
 		fi
 		continue ;;
-	crates/slot/tests/gpsp.rs)
-		mgba='^[ \t]*Core::Mgba( \| Core::Fceumm)?( \| Core::Nestopia)?( \| Core::Snes9x)?( \| Core::Snes9x2005Plus)?( \| Core::GenesisPlusGx)?( \| Core::PcsxRearmed)?( \| Core::MednafenPceFast)?( \| Core::MednafenWswan)?( \| Core::MednafenLynx)?( \| Core::MednafenNgp)?( \| Core::Picodrive)?( \| Core::Stella2014)?( \| Core::Prosystem)?( \| Core::MednafenVb)?( \| Core::Fbneo)?( \| Core::Fake08)?( \| Core::MednafenSupergrafx)?( \| Core::Neocd)? => "gpsp_color_correction",$'
-		if [ "$(grep -cE "$mgba" "$ours/$f")" = 1 ] &&
-			perl -pe "s/^([ \\t]*Core::Mgba)( \\| Core::Fceumm)?( \\| Core::Nestopia)?( \\| Core::Snes9x)?( \\| Core::Snes9x2005Plus)?( \\| Core::GenesisPlusGx)?( \\| Core::PcsxRearmed)?( \\| Core::MednafenPceFast)?( \\| Core::MednafenWswan)?( \\| Core::MednafenLynx)?( \\| Core::MednafenNgp)?( \\| Core::Picodrive)?( \\| Core::Stella2014)?( \\| Core::Prosystem)?( \\| Core::MednafenVb)?( \\| Core::Fbneo)?( \\| Core::Fake08)?( \\| Core::MednafenSupergrafx)?( \\| Core::Neocd)? => \"gpsp_color_correction\",\$/\$1 => \"gpsp_color_correction\",/" "$ours/$f" >"$tmp/x" &&
-			cmp -s "$up/$f" "$tmp/x"; then
-			echo "upstream test code: $f uses the named exception (new cores on the Core::Mgba colour-correction arm)"
-		else
-			fail "$f differs beyond the Core::Mgba arm's new core tokens"
-		fi
-		continue ;;
 	crates/slot-ui/tests/quick_menu.rs)
 		labels='^        \["General", "Game Boy Advance", "Game Boy Color", "Game Boy", "NES", "SNES"(, "Game Gear", "Master System", "Mega Drive"(, "PlayStation"(, "TurboGrafx-16")?(, "WonderSwan")?(, "Lynx")?(, "Neo Geo Pocket")?(, "32X")?(, "Atari 2600")?(, "Atari 7800")?(, "Virtual Boy")?(, "Neo Geo")?(, "CPS1")?(, "CPS2")?(, "FDS")?(, "PICO-8")?(, "SuperGrafx")?(, "PC Engine CD")?(, "Sega CD")?(, "Neo Geo CD")?)?)?\]$'
-		opens='^            QuickRow::RommDisconnect, QuickRow::ScreenNes, QuickRow::ScreenSnes(, QuickRow::ScreenGg, QuickRow::ScreenSms, QuickRow::ScreenMd(, QuickRow::ScreenPs1(, QuickRow::ScreenTg16)?(, QuickRow::ScreenWs)?(, QuickRow::ScreenLynx)?(, QuickRow::ScreenNgp)?(, QuickRow::ScreenS32x)?(, QuickRow::ScreenA2600)?(, QuickRow::ScreenA7800)?(, QuickRow::ScreenVb)?(, QuickRow::ScreenNeoGeo)?(, QuickRow::ScreenCps1)?(, QuickRow::ScreenCps2)?(, QuickRow::ScreenFds)?(, QuickRow::ScreenPico8)?(, QuickRow::ScreenSgx)?(, QuickRow::ScreenPcecd)?(, QuickRow::ScreenSegaCd)?(, QuickRow::ScreenNeocd)?)?)?$'
+		opens='^            QuickRow::RommDisconnect, QuickRow::ScreenNes, QuickRow::ScreenSnes(, QuickRow::ScreenGg, QuickRow::ScreenSms, QuickRow::ScreenMd(, QuickRow::ScreenPs1(, QuickRow::ScreenTg16)?(, QuickRow::ScreenWs)?(, QuickRow::ScreenLynx)?(, QuickRow::ScreenNgp)?(, QuickRow::ScreenS32x)?(, QuickRow::ScreenA2600)?(, QuickRow::ScreenA7800)?(, QuickRow::ScreenVb)?(, QuickRow::ScreenNeoGeo)?(, QuickRow::ScreenCps1)?(, QuickRow::ScreenCps2)?(, QuickRow::ScreenFds)?(, QuickRow::ScreenPico8)?(, QuickRow::ScreenSgx)?(, QuickRow::ScreenPcecd)?(, QuickRow::ScreenSegaCd)?(, QuickRow::ScreenNeocd)?)?)?,$'
 		if [ "$(grep -cE "$labels" "$ours/$f")" = 1 ] && [ "$(grep -cE "$opens" "$ours/$f")" = 1 ] &&
 			[ "$(grep -cE '^            "CPU",$' "$ours/$f")" -le 1 ] &&
 			[ "$(grep -cE '^            "Shelf Order",$' "$ours/$f")" -le 1 ] &&
 			[ "$(grep -cE '^    let rows = QuickRow::IN_GAME;$' "$ours/$f")" -le 1 ] &&
-			perl -pe 's/^    let rows = QuickRow::IN_GAME;$/    let rows = QuickRow::CONTROLS;/; s/^(        \["General", "Game Boy Advance", "Game Boy Color", "Game Boy"), "NES", "SNES"(, "Game Gear", "Master System", "Mega Drive"(, "PlayStation"(, "TurboGrafx-16")?(, "WonderSwan")?(, "Lynx")?(, "Neo Geo Pocket")?(, "32X")?(, "Atari 2600")?(, "Atari 7800")?(, "Virtual Boy")?(, "Neo Geo")?(, "CPS1")?(, "CPS2")?(, "FDS")?(, "PICO-8")?(, "SuperGrafx")?(, "PC Engine CD")?(, "Sega CD")?(, "Neo Geo CD")?)?)?(\])$/$1$21/; s/^(            QuickRow::RommDisconnect), QuickRow::ScreenNes, QuickRow::ScreenSnes(, QuickRow::ScreenGg, QuickRow::ScreenSms, QuickRow::ScreenMd(, QuickRow::ScreenPs1(, QuickRow::ScreenTg16)?(, QuickRow::ScreenWs)?(, QuickRow::ScreenLynx)?(, QuickRow::ScreenNgp)?(, QuickRow::ScreenS32x)?(, QuickRow::ScreenA2600)?(, QuickRow::ScreenA7800)?(, QuickRow::ScreenVb)?(, QuickRow::ScreenNeoGeo)?(, QuickRow::ScreenCps1)?(, QuickRow::ScreenCps2)?(, QuickRow::ScreenFds)?(, QuickRow::ScreenPico8)?(, QuickRow::ScreenSgx)?(, QuickRow::ScreenPcecd)?(, QuickRow::ScreenSegaCd)?(, QuickRow::ScreenNeocd)?)?)?$/$1/' "$ours/$f" |
-			perl -0pe 's/(\n            "Game Titles",\n)(?:            "Shelf Order",\n)?(?:            "CPU",\n)?(            "Lid Power Off",\n)/$1$2/' >"$tmp/x" &&
+			perl -pe 's/^    let rows = QuickRow::IN_GAME;$/    let rows = QuickRow::CONTROLS;/; s/^(        \["General", "Game Boy Advance", "Game Boy Color", "Game Boy"), "NES", "SNES"(, "Game Gear", "Master System", "Mega Drive"(, "PlayStation"(, "TurboGrafx-16")?(, "WonderSwan")?(, "Lynx")?(, "Neo Geo Pocket")?(, "32X")?(, "Atari 2600")?(, "Atari 7800")?(, "Virtual Boy")?(, "Neo Geo")?(, "CPS1")?(, "CPS2")?(, "FDS")?(, "PICO-8")?(, "SuperGrafx")?(, "PC Engine CD")?(, "Sega CD")?(, "Neo Geo CD")?)?)?(\])$/$1$21/; s/^(            QuickRow::RommDisconnect), QuickRow::ScreenNes, QuickRow::ScreenSnes(, QuickRow::ScreenGg, QuickRow::ScreenSms, QuickRow::ScreenMd(, QuickRow::ScreenPs1(, QuickRow::ScreenTg16)?(, QuickRow::ScreenWs)?(, QuickRow::ScreenLynx)?(, QuickRow::ScreenNgp)?(, QuickRow::ScreenS32x)?(, QuickRow::ScreenA2600)?(, QuickRow::ScreenA7800)?(, QuickRow::ScreenVb)?(, QuickRow::ScreenNeoGeo)?(, QuickRow::ScreenCps1)?(, QuickRow::ScreenCps2)?(, QuickRow::ScreenFds)?(, QuickRow::ScreenPico8)?(, QuickRow::ScreenSgx)?(, QuickRow::ScreenPcecd)?(, QuickRow::ScreenSegaCd)?(, QuickRow::ScreenNeocd)?)?)?,$/$1,/' "$ours/$f" |
+			perl -0pe 's/(\n            "Game Titles",\n)(?:            "Shelf Order",\n)?(?:            "CPU",\n)?(            "Kid Mode",\n)/$1$2/' >"$tmp/x" &&
 			cmp -s "$up/$f" "$tmp/x"; then
-			echo "upstream test code: $f uses the named exceptions (NES, SNES, the Sega systems, PlayStation, TurboGrafx-16, WonderSwan, Lynx, Neo Geo Pocket, 32X, Atari, Virtual Boy, the arcade boards, Disk System, PICO-8, SuperGrafx, PC Engine CD, Sega CD and Neo Geo CD after Game Boy in the Screen labels and the rows that open pages, Shelf Order and CPU before Lid Power Off in the General labels, the In-Game page the thumb test walks)"
+			echo "upstream test code: $f uses the named exceptions (NES, SNES, the Sega systems, PlayStation, TurboGrafx-16, WonderSwan, Lynx, Neo Geo Pocket, 32X, Atari, Virtual Boy, the arcade boards, Disk System, PICO-8, SuperGrafx, PC Engine CD, Sega CD and Neo Geo CD after Game Boy in the Screen labels and the rows that open pages, Shelf Order and CPU before Kid Mode in the General labels, the In-Game page the thumb test walks)"
 		else
 			fail "$f differs beyond the NES, SNES, Sega, PlayStation, TurboGrafx-16, WonderSwan, Lynx, Neo Geo Pocket, 32X, Atari, Virtual Boy, arcade, Disk System, PICO-8, SuperGrafx, PC Engine CD, Sega CD and Neo Geo CD tokens in the Screen labels and the rows that open pages, the Shelf Order and CPU lines in the General labels, and the IN_GAME page in the thumb test"
 		fi
