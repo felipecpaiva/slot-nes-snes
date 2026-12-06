@@ -56,6 +56,9 @@ Every one of our patches is now rustfmt clean on its own, so the series needs no
   in the result, whitespace ignored) lists only the lines this ADR changes on purpose.
 - `cargo check --features nds` fails in `slot-store` on our exhaustive matches without DS arms; that was so on v1.15.2
   too and is unchanged.
+- The buildbot nightly Gambatte host dylib (macOS arm64, host tests only, never shipped) changed while this move was
+  open, so `gambatte_host_sha256_arm64` in `SLOT_PIN` was refreshed to its new hash, as `docs/SUPPLY-CHAIN.md` asks.
+  The Gambatte and Game Boy host tests give the same results on the new dylib as on the old one.
 
 ## Frame Blending on the added shelves (patch 0168)
 
