@@ -76,6 +76,28 @@ patch after the move:
 - **Test.** `slot/tests/retro_blending.rs` walks every added shelf's row through Off, Mix and Ghosting, checks that
   only that shelf moves, and that each value survives a reboot through the file.
 
+## PS1 Crop (patch 0169)
+
+Many PlayStation games draw inside a black frame of their own (Castlevania: Symphony of the Night has bars at the
+top and bottom), so Stretch still shows the bars. The PS1 core has no fixed overscan to cut like the NES or SNES, so
+the PlayStation Picture row gains a Crop that cuts the bars the game itself draws:
+
+- **Choices.** PlayStation offers Crop, Stretch and Actual. Actual stays the default. PS1 still has no fixed
+  overscan, so Stretch and Actual draw as before, and the other shelves' choices do not change.
+- **Detection.** Every 30th frame the core runs, the filled 640x480 canvas is scanned for the box of pixels with any
+  channel above 16. The box only grows (a union), so a dark scene or a black frame cannot zoom the picture in. It is
+  cleared on game start, on a state load and on a disc change. The scan counts frames run, not frames drawn, because a
+  still picture is sent once and then only repeated. A black frame is the worst case, about 0.25 ms on the host,
+  once every 30 frames.
+- **Drawing.** Crop uses Stretch's layout over the content box, never cutting more than a quarter of the canvas on a
+  side. Until a frame has shown content, Crop draws exactly like Stretch.
+- **L1 and SELECT+Y.** SELECT+Y (Picture next) steps through Crop like the Picture row. L1 keeps its old walk
+  (Actual to Stretch) because it only offers Crop on the shelves with a fixed overscan.
+- **Storage.** `ps1 = crop` in `Config/picture.txt`, or `crop` for one disc in `Config/video_mode.txt`, the same
+  files and words as the other shelves. Old values read the same.
+- **Tests.** `slot/tests/ps1_crop.rs` (choices, a synthetic frame with a 48 px top and 32 px bottom border, the
+  dark frame and the reset, the quarter clamp, the files) and a real pcsx_rearmed run in `slot/tests/ps1_canvas.rs`.
+
 ## Lessons
 
 - A release that reformats the whole workspace can be crossed with no conflicts: check the format commit is pure
