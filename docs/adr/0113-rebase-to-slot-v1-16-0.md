@@ -85,10 +85,12 @@ the PlayStation Picture row gains a Crop that cuts the bars the game itself draw
 - **Choices.** PlayStation offers Crop, Stretch and Actual. Actual stays the default. PS1 still has no fixed
   overscan, so Stretch and Actual draw as before, and the other shelves' choices do not change.
 - **Detection.** Every 30th frame the core runs, the filled 640x480 canvas is scanned for the box of pixels with any
-  channel above 16. The box only grows (a union), so a dark scene or a black frame cannot zoom the picture in. It is
-  cleared on game start, on a state load and on a disc change. The scan counts frames run, not frames drawn, because a
-  still picture is sent once and then only repeated. A black frame is the worst case, about 0.25 ms on the host,
-  once every 30 frames.
+  channel above 16. The box only grows (a union), so a dark scene or a black frame cannot zoom the picture in. The scan
+  counts frames run, not frames drawn, because a still picture is sent once and then only repeated. A black frame is
+  the worst case, about 0.25 ms on the host, once every 30 frames.
+- **Starting over.** The box starts empty with each game and is cleared by an in-game Reset, a state that loaded and a
+  disc that really changed. A refused state or a disc change with nothing to swap keeps it. When it is cleared, the
+  published box is cleared at once too, so a paused game does not keep the old crop until its next frame.
 - **Drawing.** Crop uses Stretch's layout over the content box, never cutting more than a quarter of the canvas on a
   side. Until a frame has shown content, Crop draws exactly like Stretch.
 - **L1 and SELECT+Y.** SELECT+Y (Picture next) steps through Crop like the Picture row. L1 keeps its old walk
@@ -96,7 +98,8 @@ the PlayStation Picture row gains a Crop that cuts the bars the game itself draw
 - **Storage.** `ps1 = crop` in `Config/picture.txt`, or `crop` for one disc in `Config/video_mode.txt`, the same
   files and words as the other shelves. Old values read the same.
 - **Tests.** `slot/tests/ps1_crop.rs` (choices, a synthetic frame with a 48 px top and 32 px bottom border, the
-  dark frame and the reset, the quarter clamp, the files) and a real pcsx_rearmed run in `slot/tests/ps1_canvas.rs`.
+  dark frame and the reset, the quarter clamp, the files, and on a running emulator: Reset, a loaded and a refused
+  state, another disc and a one-disc game) and a real pcsx_rearmed run in `slot/tests/ps1_canvas.rs`.
 
 ## Lessons
 

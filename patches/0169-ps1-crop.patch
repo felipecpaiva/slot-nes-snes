@@ -7,20 +7,20 @@ Subject: [PATCH] ps1-crop
  crates/slot-retro/src/canvas.rs         |   2 +
  crates/slot-retro/src/core.rs           |   5 +
  crates/slot-retro/src/lib.rs            |   2 +
- crates/slot-retro/src/libretro.rs       |  21 ++-
- crates/slot-retro/src/picture_border.rs | 116 +++++++++++++++
- crates/slot/src/app.rs                  |  19 ++-
- crates/slot/src/emu.rs                  |  13 ++
- crates/slot/src/platform_video.rs       |  29 +++-
+ crates/slot-retro/src/libretro.rs       |  21 +-
+ crates/slot-retro/src/picture_border.rs | 116 ++++++++
+ crates/slot/src/app.rs                  |  19 +-
+ crates/slot/src/emu.rs                  |  35 ++-
+ crates/slot/src/platform_video.rs       |  29 +-
  crates/slot/src/session.rs              |   1 +
  crates/slot/tests/crop_overscan.rs      |   3 +-
- crates/slot/tests/ps1_canvas.rs         |  18 +++
- crates/slot/tests/ps1_crop.rs           | 188 ++++++++++++++++++++++++
- crates/slot/tests/ps1_input.rs          |  21 ++-
+ crates/slot/tests/ps1_canvas.rs         |  18 ++
+ crates/slot/tests/ps1_crop.rs           | 376 ++++++++++++++++++++++++
+ crates/slot/tests/ps1_input.rs          |  21 +-
  crates/slot/tests/ps1_screen.rs         |  13 +-
  crates/slot/tests/snes_select.rs        |  10 +-
  crates/slot/tests/system_picture.rs     |   2 +-
- 16 files changed, 437 insertions(+), 26 deletions(-)
+ 16 files changed, 640 insertions(+), 33 deletions(-)
  create mode 100644 crates/slot-retro/src/picture_border.rs
  create mode 100644 crates/slot/tests/ps1_crop.rs
 
@@ -297,7 +297,7 @@ index fb550d4..53b4ae4 100644
      }
  
 diff --git a/crates/slot/src/emu.rs b/crates/slot/src/emu.rs
-index f84567f..03d1d33 100644
+index f84567f..b197001 100644
 --- a/crates/slot/src/emu.rs
 +++ b/crates/slot/src/emu.rs
 @@ -104,6 +104,7 @@ struct Shared {
@@ -328,7 +328,31 @@ index f84567f..03d1d33 100644
      pub fn set_rewind_recording(&self, on: bool) {
          self.shared.recording.store(on, Ordering::Relaxed);
      }
-@@ -1012,6 +1019,10 @@ impl Worker {
+@@ -638,13 +645,19 @@ struct Worker {
+ }
+ 
+ impl Worker {
+-    fn keep_disc_event(&self, core: &mut dyn RetroCore) {
+-        let Some(event) = core.take_disc_event() else {
+-            return;
+-        };
++    fn keep_disc_event(&self, core: &mut dyn RetroCore) -> Option<DiscEvent> {
++        let event = core.take_disc_event()?;
+         if let Ok(mut slot) = self.shared.disc_event.lock() {
+             *slot = Some(event);
+         }
++        Some(event)
++    }
++
++    /// Starts PS1 Crop's content box over (a reset, a loaded state, another disc) and unpublishes the old one at
++    /// once, so a paused game does not keep the old crop until its next frame (ADR 0113).
++    fn forget_border(&self, core: &mut dyn RetroCore) {
++        core.reset_picture_border();
++        self.shared.border.store(0, Ordering::Relaxed);
+     }
+ 
+     fn keep_fds_side(&self, core: &mut dyn RetroCore) {
+@@ -1012,6 +1025,10 @@ impl Worker {
                  self.shared
                      .frame_w
                      .store(core.frame_width(), Ordering::Relaxed);
@@ -339,19 +363,36 @@ index f84567f..03d1d33 100644
                  self.publish(core.video_xrgb8888());
                  self.frame_done(served);
  
-@@ -1171,10 +1182,12 @@ impl Worker {
-                     eprintln!("slot: {e}");
+@@ -1167,15 +1184,18 @@ impl Worker {
+                 Err(e) => eprintln!("slot: {e}"),
+             },
+             Cmd::Load(state) => {
+-                if let Err(e) = core.unserialize(&self.for_core(state)) {
+-                    eprintln!("slot: {e}");
++                match core.unserialize(&self.for_core(state)) {
++                    Ok(()) => self.forget_border(core),
++                    Err(e) => eprintln!("slot: {e}"),
                  }
                  self.shared.cuts.fetch_add(1, Ordering::Relaxed);
-+                core.reset_picture_border();
                  self.keep_disc_event(core);
              }
              Cmd::NextDisc => {
                  core.next_disc();
-+                core.reset_picture_border();
-                 self.keep_disc_event(core);
+-                self.keep_disc_event(core);
++                if let Some(DiscEvent::Swapped(_)) = self.keep_disc_event(core) {
++                    self.forget_border(core);
++                }
              }
              Cmd::FlipDisk => crate::fds_disk::start(&self.shared.fds_flip, core),
+             Cmd::Refresh => match core.serialize() {
+@@ -1238,6 +1258,7 @@ impl Worker {
+             }
+             Cmd::Reset => {
+                 core.reset();
++                self.forget_border(core);
+                 self.shared.cuts.fetch_add(1, Ordering::Relaxed);
+             }
+             Cmd::EndLink => {
 diff --git a/crates/slot/src/platform_video.rs b/crates/slot/src/platform_video.rs
 index 675d70f..777ec9a 100644
 --- a/crates/slot/src/platform_video.rs
@@ -467,16 +508,19 @@ index 0ad72fd..3bbf885 100644
 +}
 diff --git a/crates/slot/tests/ps1_crop.rs b/crates/slot/tests/ps1_crop.rs
 new file mode 100644
-index 0000000..8879748
+index 0000000..531743d
 --- /dev/null
 +++ b/crates/slot/tests/ps1_crop.rs
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,376 @@
 +mod common;
 +
++use std::path::{Path, PathBuf};
 +use std::time::{Duration, Instant};
 +
 +use slot::app::Phase;
-+
++use slot::audio::{AudioSink, StubSink};
++use slot::emu::{EmuHandle, Speed};
++use slot::persist::Snapshot;
 +use slot::platform_video::{
 +    border_source, default_video_mode, picture_choices, system_picture, video_mode_for,
 +    write_system_picture, PICTURE_FILE,
@@ -485,7 +529,9 @@ index 0000000..8879748
 +use slot::video_mode::{write_video_mode, VideoMode, VIDEO_MODE_FILE};
 +use slot_gfx::WHOLE_TEXTURE;
 +use slot_input::{Btn, RawEvent};
-+use slot_retro::{content_box, PictureBorder};
++use slot_retro::{
++    content_box, AvInfo, ButtonMask, CoreError, DiscEvent, MockCore, PictureBorder, RetroCore,
++};
 +use slot_store::Platform;
 +use tempfile::TempDir;
 +
@@ -658,6 +704,189 @@ index 0000000..8879748
 +        .expect("video_mode.txt")
 +        .contains("= crop"));
 +    assert_eq!(video_mode_for(root.path(), STEM, Platform::Ps1), Crop);
++}
++
++/// A core that tracks its content box like the PS1 core: a whole lit picture until a reset, a picture with a 48 px top
++/// and 32 px bottom border after one, and black once `lit` frames have run (a scene that went dark).
++struct Scenes {
++    mock: MockCore,
++    border: PictureBorder,
++    pictures: [Vec<u8>; 3],
++    bordered: bool,
++    lit: u32,
++    discs: u32,
++    event: Option<DiscEvent>,
++}
++
++impl Scenes {
++    fn new(lit: u32, discs: u32) -> Scenes {
++        Scenes {
++            mock: MockCore::new(),
++            border: PictureBorder::default(),
++            pictures: [bordered(0, 0), bordered(48, 32), vec![0u8; 640 * 480 * 4]],
++            bordered: false,
++            lit,
++            discs,
++            event: None,
++        }
++    }
++}
++
++impl RetroCore for Scenes {
++    fn load(&mut self, rom: &Path) -> Result<(), CoreError> {
++        self.mock.load(rom)
++    }
++    fn run_frame(&mut self, input: ButtonMask) {
++        self.mock.run_frame(input);
++        let picture = match (self.lit, self.bordered) {
++            (0, _) => &self.pictures[2],
++            (_, false) => &self.pictures[0],
++            (_, true) => &self.pictures[1],
++        };
++        self.lit = self.lit.saturating_sub(1);
++        self.border.observe(picture, CANVAS);
++    }
++    fn reset(&mut self) {
++        self.mock.reset();
++        self.bordered = true;
++        self.lit = u32::MAX;
++    }
++    fn video_xrgb8888(&self) -> &[u8] {
++        self.mock.video_xrgb8888()
++    }
++    fn take_audio(&mut self) -> Vec<i16> {
++        self.mock.take_audio()
++    }
++    fn serialize(&mut self) -> Result<Vec<u8>, CoreError> {
++        self.mock.serialize()
++    }
++    fn unserialize(&mut self, data: &[u8]) -> Result<(), CoreError> {
++        self.mock.unserialize(data)
++    }
++    fn save_ram(&self) -> Option<Vec<u8>> {
++        self.mock.save_ram()
++    }
++    fn load_save_ram(&mut self, data: &[u8]) -> Result<(), CoreError> {
++        self.mock.load_save_ram(data)
++    }
++    fn av_info(&self) -> AvInfo {
++        self.mock.av_info()
++    }
++    fn picture_border(&self) -> Option<[u32; 4]> {
++        self.border.rect()
++    }
++    fn reset_picture_border(&mut self) {
++        self.border.reset();
++    }
++    fn next_disc(&mut self) {
++        if self.discs > 1 {
++            self.event = Some(DiscEvent::Swapped(1));
++        }
++    }
++    fn take_disc_event(&mut self) -> Option<DiscEvent> {
++        self.event.take()
++    }
++}
++
++const WHOLE: Option<[u32; 4]> = Some([0, 0, 640, 480]);
++const BORDERED: Option<[u32; 4]> = Some([0, 48, 640, 448]);
++
++fn wait_for(what: &str, cond: impl Fn() -> bool) {
++    let deadline = Instant::now() + Duration::from_secs(5);
++    while !cond() {
++        assert!(Instant::now() < deadline, "timed out waiting for {what}");
++        std::thread::sleep(Duration::from_millis(2));
++    }
++}
++
++/// A running emulator on `Scenes` whose box covers the whole canvas, then paused: from here no frame runs.
++fn paused_with_a_whole_box(lit: u32, discs: u32) -> (EmuHandle, StubSink) {
++    let mut sink = StubSink::draining();
++    sink.open(32_768).expect("the stub refused to open");
++    let emu = EmuHandle::spawn(
++        Box::new(Scenes::new(lit, discs)),
++        PathBuf::from("scenes"),
++        sink.ring(),
++        None,
++        None,
++    );
++    emu.set_speed(Speed::Normal);
++    wait_for("the whole box", || emu.picture_border() == WHOLE);
++    emu.set_speed(Speed::Paused);
++    wait_for("the pause", || emu.observed_speed() == Speed::Paused);
++    (emu, sink)
++}
++
++fn played(emu: &EmuHandle, frames: u64) {
++    emu.set_speed(Speed::Normal);
++    let until = emu.published_count() + frames;
++    wait_for("the frames", || emu.published_count() >= until);
++}
++
++#[test]
++fn a_reset_forgets_the_box_so_a_bordered_scene_after_it_is_cut() {
++    let (emu, _sink) = paused_with_a_whole_box(u32::MAX, 1);
++    let (cuts, frames) = (emu.cuts(), emu.published_count());
++    emu.snapshot().reset();
++    wait_for("the reset", || emu.cuts() > cuts);
++    assert_eq!(emu.published_count(), frames, "the pause ran a frame");
++    assert_eq!(emu.picture_border(), None, "the reset kept the old box");
++    played(&emu, u64::from(PictureBorder::EVERY) * 2);
++    assert_eq!(emu.picture_border(), BORDERED);
++}
++
++#[test]
++fn a_loaded_state_unpublishes_the_box_before_the_next_frame() {
++    let (emu, _sink) = paused_with_a_whole_box(u32::MAX, 1);
++    let snapshot = emu.snapshot();
++    let state = snapshot.state().expect("a state");
++    let (cuts, frames) = (emu.cuts(), emu.published_count());
++    snapshot.load(state);
++    wait_for("the load", || emu.cuts() > cuts);
++    assert_eq!(emu.published_count(), frames, "the pause ran a frame");
++    assert_eq!(
++        emu.picture_border(),
++        None,
++        "the paused game kept the old box"
++    );
++}
++
++#[test]
++fn a_refused_state_keeps_the_box() {
++    let (emu, _sink) = paused_with_a_whole_box(PictureBorder::EVERY, 1);
++    let cuts = emu.cuts();
++    emu.snapshot().load(b"not a state".to_vec());
++    wait_for("the refused load", || emu.cuts() > cuts);
++    played(&emu, u64::from(PictureBorder::EVERY) * 2);
++    assert_eq!(emu.picture_border(), WHOLE, "a refused load reset the box");
++}
++
++#[test]
++fn another_disc_unpublishes_the_box_and_a_one_disc_game_keeps_it() {
++    let (emu, _sink) = paused_with_a_whole_box(u32::MAX, 2);
++    emu.next_disc();
++    wait_for("the disc event", || emu.take_disc_event().is_some());
++    assert_eq!(
++        emu.picture_border(),
++        None,
++        "the paused game kept the old box"
++    );
++
++    let (emu, _sink) = paused_with_a_whole_box(PictureBorder::EVERY, 1);
++    emu.next_disc();
++    // A state request is answered after the disc command, so the disc command has run once it returns.
++    assert!(emu.snapshot().state().is_some());
++    assert_eq!(
++        emu.picture_border(),
++        WHOLE,
++        "a no-op disc change cleared the box"
++    );
++    played(&emu, u64::from(PictureBorder::EVERY) * 2);
++    assert_eq!(
++        emu.picture_border(),
++        WHOLE,
++        "a no-op disc change reset the box"
++    );
 +}
 diff --git a/crates/slot/tests/ps1_input.rs b/crates/slot/tests/ps1_input.rs
 index 1c15161..d02207d 100644
