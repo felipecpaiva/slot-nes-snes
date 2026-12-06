@@ -1,0 +1,220 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Paiva <42199148+felipecpaiva@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 15:52:44 +0400
+Subject: [PATCH] sgx6-picture-key
+
+---
+ crates/slot/src/app.rs            | 10 +++-
+ crates/slot/tests/sgx_platform.rs | 72 +++++++++++++++++++++++++-
+ crates/slot/tests/sgx_then_gba.rs | 86 +++++++++++++++++++++++++++++++
+ 3 files changed, 166 insertions(+), 2 deletions(-)
+
+diff --git a/crates/slot/src/app.rs b/crates/slot/src/app.rs
+index 53b4ae4..0a9d409 100644
+--- a/crates/slot/src/app.rs
++++ b/crates/slot/src/app.rs
+@@ -6935,7 +6935,15 @@ impl App {
+                 {
+                     self.set_picture(VideoMode::Actual)
+                 }
+-                Action::VideoModeToggle => self.set_picture(self.video_mode.flipped(self.platform)),
++                Action::VideoModeToggle => {
++                    // The 6-button SuperGrafx pad gives L1 and R1 to the game, so its SELECT+Y walks the picture
++                    // the way the Picture row does (ADR 0113).
++                    let mode = match self.sgx_six_seated {
++                        true => self.video_mode.stepped(self.platform, true),
++                        false => self.video_mode.flipped(self.platform),
++                    };
++                    self.set_picture(mode)
++                }
+                 Action::Eject => self.eject(),
+                 Action::GameMenu => self.game_menu_shortcut(),
+                 Action::QuickMenu => self.tap_in_game_menu(Some(QuickRow::PLAY[0])),
+diff --git a/crates/slot/tests/sgx_platform.rs b/crates/slot/tests/sgx_platform.rs
+index 61c7417..49043cb 100644
+--- a/crates/slot/tests/sgx_platform.rs
++++ b/crates/slot/tests/sgx_platform.rs
+@@ -18,7 +18,7 @@ use slot::platform_video::{default_video_mode, picture_choices, system_picture,
+ use slot::session::Session;
+ use slot::sgx_pad::SgxPad;
+ use slot::video_mode::VideoMode;
+-use slot_input::{Action, Btn, RawEvent, SELECT_CHORD_MS};
++use slot_input::{Action, Btn, Millis, RawEvent, SELECT_CHORD_MS};
+ use slot_retro::{ButtonMask, LibretroCore};
+ use slot_store::{Controls, Core, Platform, Shader, SGX_SHADER_FILE};
+ use slot_ui::{QuickRow, QuickValue};
+@@ -479,3 +479,73 @@ fn with_two_buttons_l1_and_r1_stay_slots_picture_keys() {
+     session.feed([RawEvent::Down(Btn::L1)], 5000);
+     assert_eq!(input(&session), 0);
+ }
++
++fn select_y(session: &mut Session, at: Millis) {
++    session.feed([RawEvent::Down(Btn::Select)], at);
++    session.feed([RawEvent::Down(Btn::Y)], at + 16);
++    session.feed([RawEvent::Up(Btn::Y)], at + 100);
++    session.feed([RawEvent::Up(Btn::Select)], at + 116);
++}
++
++fn cart_picture(root: &Path) -> VideoMode {
++    slot::platform_video::video_mode_for(root, STEM, Platform::Sgx)
++}
++
++#[test]
++fn with_six_buttons_select_y_walks_the_supergrafx_picture_and_keeps_it_for_the_cart() {
++    let _g = core_lock();
++    let Some(dylib) = supergrafx() else {
++        return;
++    };
++    let root = seated(&dylib);
++    std::fs::write(root.path().join(slot::sgx_pad::SGX_FILE), "pad = 6\n").unwrap();
++    let mut session = real_seat::play(root.path(), true);
++    assert_eq!(cart_picture(root.path()), VideoMode::Crop);
++    let mut at = 5000;
++    for want in [
++        VideoMode::Stretch,
++        VideoMode::Actual,
++        VideoMode::FourThree,
++        VideoMode::Crop,
++    ] {
++        select_y(&mut session, at);
++        assert_eq!(
++            session.emu().expect("no core").input().0 & ButtonMask::Y,
++            0,
++            "Y reached the game"
++        );
++        assert_eq!(cart_picture(root.path()), want);
++        at += 300;
++    }
++    assert!(
++        std::fs::read_to_string(root.path().join(slot::video_mode::VIDEO_MODE_FILE))
++            .expect("video_mode.txt")
++            .contains(&format!("{STEM} = crop")),
++        "the cart line was not written"
++    );
++}
++
++#[test]
++fn with_two_buttons_select_y_leaves_the_supergrafx_picture_and_l1_walks_it() {
++    let _g = core_lock();
++    let Some(dylib) = supergrafx() else {
++        return;
++    };
++    let root = seated(&dylib);
++    let mut session = real_seat::play(root.path(), true);
++    let rect = session.app().source_rect();
++    select_y(&mut session, 5000);
++    assert_eq!(
++        session.app().source_rect(),
++        rect,
++        "SELECT+Y moved the picture"
++    );
++    assert_eq!(cart_picture(root.path()), VideoMode::Crop);
++    session.feed([RawEvent::Down(Btn::L1)], 6000);
++    session.feed([RawEvent::Up(Btn::L1)], 6100);
++    assert_eq!(
++        cart_picture(root.path()),
++        VideoMode::Stretch,
++        "L1 did not walk it"
++    );
++}
+diff --git a/crates/slot/tests/sgx_then_gba.rs b/crates/slot/tests/sgx_then_gba.rs
+index 0126b80..06bc89c 100644
+--- a/crates/slot/tests/sgx_then_gba.rs
++++ b/crates/slot/tests/sgx_then_gba.rs
+@@ -12,6 +12,7 @@ use sgx_common::{card, supergrafx};
+ use slot::app::Phase;
+ use slot::audio::{AudioSink, StubSink};
+ use slot::core::dylib_name;
++use slot::platform_video::video_mode_for;
+ use slot::session::Session;
+ use slot_input::{Btn, Millis, RawEvent};
+ use slot_retro::ButtonMask;
+@@ -159,3 +160,88 @@ fn a_gba_game_after_a_supergrafx_game_gets_the_same_picture_as_a_gba_only_run()
+     let after = Rig::gba(true).expect("cores");
+     assert_eq!(after.picture(), want);
+ }
++
++/// A card with the 6-button pad, the SuperGrafx game Aaa and the TurboGrafx-16 game Ccc, each on its own core.
++fn with_a_tg16_game(sgx: &Path, tg16: &Path) -> Rig {
++    let roms = tempfile::tempdir().expect("tempdir");
++    let rom = card(roms.path(), "Aaa", "sgx");
++    let root = real_seat::rooted(Platform::Sgx, "Aaa", &rom, sgx);
++    std::fs::write(root.path().join(slot::sgx_pad::SGX_FILE), "pad = 6\n").expect("sgx.txt");
++    tg16_common::hucard(&root.path().join("Games/TG16"), "Ccc");
++    std::os::unix::fs::symlink(
++        std::fs::canonicalize(tg16).expect("core path"),
++        root.path()
++            .join("System")
++            .join(dylib_name(Core::MednafenPceFast)),
++    )
++    .expect("link core");
++    let mut sink = StubSink::draining();
++    sink.open(32_768).expect("the stub refused to open");
++    Rig {
++        session: Session::boot_with(root.path().to_path_buf(), Box::new(sink)),
++        root,
++        now: 0,
++    }
++}
++
++impl Rig {
++    /// Seats the game on `platform`'s shelf, stepping right past the other shelves.
++    fn seat(&mut self, platform: Platform) {
++        for _ in 0..4 {
++            self.tap(Btn::A);
++            self.playing("a game to seat");
++            if self.session.app().playing_platform() == platform {
++                return;
++            }
++            self.eject();
++            self.tap(Btn::R1);
++        }
++        panic!("never reached the {platform:?} shelf");
++    }
++
++    fn eject(&mut self) {
++        self.feed(RawEvent::Down(Btn::Menu));
++        self.until("the eject", |s| !s.has_core());
++        self.feed(RawEvent::Up(Btn::Menu));
++        self.until("the shelf", |s| matches!(s.app().phase(), Phase::Shelf));
++    }
++
++    fn select_y(&mut self) {
++        self.feed(RawEvent::Down(Btn::Select));
++        self.feed(RawEvent::Down(Btn::Y));
++        self.feed(RawEvent::Up(Btn::Y));
++        self.feed(RawEvent::Up(Btn::Select));
++    }
++}
++
++#[test]
++fn a_tg16_game_after_a_six_button_supergrafx_game_has_no_select_y_picture_key() {
++    let _g = core_lock();
++    let Some(sgx) = supergrafx() else {
++        return;
++    };
++    let Some(tg16) = tg16_common::pce_fast() else {
++        return;
++    };
++    let mut r = with_a_tg16_game(&sgx, &tg16);
++    r.seat(Platform::Sgx);
++    let sgx_picture = |r: &Rig| video_mode_for(r.root.path(), "Aaa", Platform::Sgx);
++    let before = sgx_picture(&r);
++    r.select_y();
++    assert_ne!(
++        sgx_picture(&r),
++        before,
++        "SELECT+Y did not walk the SuperGrafx picture"
++    );
++    r.eject();
++    r.seat(Platform::Tg16);
++    let tg16_picture = |r: &Rig| video_mode_for(r.root.path(), "Ccc", Platform::Tg16);
++    let (mode, rect) = (tg16_picture(&r), r.session.app().source_rect());
++    r.select_y();
++    assert_eq!(
++        tg16_picture(&r),
++        mode,
++        "SELECT+Y walked the TurboGrafx-16 picture"
++    );
++    assert_eq!(r.session.app().source_rect(), rect);
++}

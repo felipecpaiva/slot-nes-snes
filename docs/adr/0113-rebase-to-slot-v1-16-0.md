@@ -101,6 +101,18 @@ the PlayStation Picture row gains a Crop that cuts the bars the game itself draw
   dark frame and the reset, the quarter clamp, the files, and on a running emulator: Reset, a loaded and a refused
   state, another disc and a one-disc game) and a real pcsx_rearmed run in `slot/tests/ps1_canvas.rs`.
 
+## SuperGrafx 6-button picture key (patch 0170)
+
+A gap from before this move, found by a sweep of the controls on the device. With the 6-button pad (`pad = 6` in
+`Config/sgx.txt`), L1 and R1 go to the game, and SELECT+Y, the key the README promises for the picture, did nothing.
+Patch 0134 put the picture on SELECT+X. The v1.9.0 move gave SELECT+X to Screenshot and Picture Next to SELECT+Y,
+and that chord stayed on for the 6-button pad, but its handler asked `VideoMode::flipped`, which leaves the
+SuperGrafx picture alone. With the 6-button pad seated, SELECT+Y now steps the picture the way the Picture row does
+(Crop, Stretch, Actual, 4:3) and keeps it for the cart like L1 does. The 2-button pad is unchanged (L1 and R1 walk
+the picture, SELECT+Y does nothing), and so is every other system. The choice is made at each start, so a
+TurboGrafx-16 game after a 6-button SuperGrafx game has no SELECT+Y picture key. Tests: `slot/tests/sgx_platform.rs`
+and `slot/tests/sgx_then_gba.rs`.
+
 ## Lessons
 
 - A release that reformats the whole workspace can be crossed with no conflicts: check the format commit is pure
