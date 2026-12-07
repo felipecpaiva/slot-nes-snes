@@ -143,9 +143,12 @@ trait Rig {
     fn advance(&mut self, input: &mut Scripted, now: Millis);
     fn poll_core(&mut self, now: Millis);
     fn step(&self) -> bool;
-    fn locked(&self) -> bool {
-        true
+    // None when the rig cannot see the emulator's lock (the composite rig: frame_dump builds in the
+    // upstream tree, whose Frontend has no accessor for it).
+    fn locked(&self) -> Option<bool> {
+        None
     }
+    fn published(&self) -> u64;
     fn app(&self) -> &App;
     fn after(&mut self, leg: &str, frame: u64, running: bool);
     fn mark(&mut self, leg: &str, frame: u64);
@@ -212,8 +215,12 @@ impl Rig for CoreRig {
             && self.session.emu().is_some_and(|emu| emu.locked())
     }
 
-    fn locked(&self) -> bool {
-        self.session.emu().is_some_and(|emu| emu.locked())
+    fn locked(&self) -> Option<bool> {
+        Some(self.session.emu().is_some_and(|emu| emu.locked()))
+    }
+
+    fn published(&self) -> u64 {
+        self.session.frames_published()
     }
 
     fn app(&self) -> &App {
@@ -359,6 +366,10 @@ impl Rig for CompositeRig {
         self.frontend.app()
     }
 
+    fn published(&self) -> u64 {
+        self.frontend.frames_published()
+    }
+
     fn after(&mut self, _leg: &str, _frame: u64, _running: bool) {
         self.frontend.render(&mut self.compositor, self.window);
     }
@@ -472,14 +483,14 @@ impl<R: Rig> Run<R> {
                     self.frame
                 )),
                 Some(_) => {}
-                None => {
+                None if self.rig.locked().is_some() => {
                     while began.elapsed() < LOCK_AFTER {
                         std::thread::sleep(Duration::from_micros(500));
                     }
-                    if !self.rig.locked() {
+                    if self.rig.locked() == Some(false) {
                         // The emulator thread locks a variable time after the core is ready, and its
                         // 25 ms stall clock starts with the lock, so a late lock is ticked at once.
-                        while !self.rig.locked() {
+                        while self.rig.locked() == Some(false) {
                             if began.elapsed() > CORE_TIMEOUT {
                                 die("the emulator never locked after the core loaded");
                             }
@@ -489,18 +500,32 @@ impl<R: Rig> Run<R> {
                         late(&format!("slept too long to lock at frame {}", self.frame));
                     }
                 }
+                None => {}
             }
             if let Some(gap) = self.stepped.map(|last| last.elapsed()) {
                 std::thread::sleep(MIN_TICK.saturating_sub(gap));
             }
+            let before = self.rig.published();
             let mut stepped = self.rig.step();
-            // The composite rig cannot see the lock (frame_dump builds in the upstream tree, which
-            // has no Frontend accessor for it). Since v1.7.0 the worker locks later after an
-            // insert, so the first tick of a run is retried until it lands; a tick that misses the
-            // lock is dropped by the worker's rate restart, so no extra frame runs.
             while !stepped && self.stepped.is_none() && began.elapsed() < CORE_TIMEOUT {
                 std::thread::sleep(Duration::from_micros(500));
                 stepped = self.rig.step();
+            }
+            // The first tick of a run waits for the frame it asked for. The composite rig cannot see
+            // the lock and its step lands even before it, and the worker locks a few updates after the
+            // core is ready (3 or 4 ticks into a run on an idle M5). Ticks sent before the lock are
+            // owed, and the worker runs them all only up to MAX_CATCH_UP (3, slot emu.rs); 4 run as
+            // one frame, so the game played 3 frames behind in some runs (H2 1789 composite, the
+            // test ROM's blinking help line). One tick, then its frame, owes exactly 1.
+            while stepped && self.stepped.is_none() && self.rig.published() == before {
+                if began.elapsed() > CORE_TIMEOUT {
+                    late(&format!(
+                        "the emulator did not run the first tick {} ms after the update at frame {}",
+                        began.elapsed().as_millis(),
+                        self.frame
+                    ));
+                }
+                std::thread::sleep(Duration::from_micros(500));
             }
             if !stepped {
                 late(&format!(
