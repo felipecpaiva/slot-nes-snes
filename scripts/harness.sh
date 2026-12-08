@@ -41,6 +41,11 @@
 # for the lock and ticks at once. The marks printed before a late line are the same in both parts, so
 # this is by elimination, not read off the log. A patched-only Frontend::emu accessor would remove
 # them; it is left out because frame_dump is built in the upstream tree too.
+# Since 2026-12-07 the composite part's first tick of a run waits for its own frame (Frontend::
+# frames_published, in both trees) instead of sleeping 23 ms for a lock it cannot see. Its ticks used to
+# land before the worker locked, 3 or 4 of them, and the worker runs at most 3 owed ticks (MAX_CATCH_UP in
+# slot emu.rs) and 4 as one frame, so the game played 3 frames behind: H2 1789 composite (the GB test ROM's
+# blinking help line) differed in about 1 of 30 idle runs and more on a loaded machine, in both trees.
 # HARNESS_FAKE_LATE="H2 2" makes the first 2 patched H2 dumps exit 3 as if late (the faked "patched needs
 # 2 more retries" case): control must then fail on H2.
 # The gate needs a mostly idle machine: a loaded one fails closed, it never passes a bad frame.
