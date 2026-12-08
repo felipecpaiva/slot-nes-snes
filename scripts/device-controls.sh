@@ -308,28 +308,41 @@ cut -d"|" -f4 "$tmp/sel" >"$tmp/listed"
 : >"$tmp/backed"
 bk="$SD/controls-backup-$(date +%Y%m%d-%H%M%S)"
 cfg="$SD/Config"
+# Config files a press can change (a chord steps the picture into video_mode.txt, a start writes recents.txt
+# and shelf_carts.txt): copied once with the rest of the backup, put back on exit, removed if there was none.
+kept="recents.txt shelf_carts.txt video_mode.txt"
 tf="$SD/System/launch_frontend.sh"
 armed=0
 
-slot_up() { [ -n "$(dev "sh $(shq "$bk/inj/slotctl.sh") pids")" ]; }
+# slot, or a launch_frontend.sh still on its way to the exec (moving logs, mounting the expansion card)
+launch_up() { [ -n "$(dev "sh $(shq "$bk/inj/slotctl.sh") up")" ]; }
 
-# Stop slot (kill -9, nothing is written on the way out), then either a supervisor brings it back or we
-# start it ourselves through launch_frontend.sh. Fails if slot is not running afterwards.
+# Stop slot (kill -9, nothing is written on the way out; slotctl stop first waits for a load to settle and
+# clears a loading mark the kill leaves), then either a supervisor brings it back or we start it ourselves
+# through launch_frontend.sh. A launcher already on its way counts as back: starting a second one gave two
+# slots, the second seeing the first one's loading mark and taking the crash guard (2026-12-06, GG and CPS1).
+# Fails unless exactly one slot runs afterwards.
 restart_slot() {
-	dx "sh $(shq "$bk/inj/slotctl.sh") stop"
+	dev "sh $(shq "$bk/inj/slotctl.sh") stop" | sed 's/^/  /' >&2
 	n=0
 	while [ "$n" -lt 8 ]; do
-		slot_up && break
+		launch_up && break
 		sleep 1
 		n=$((n + 1))
 	done
-	slot_up || dx "sh $(shq "$bk/inj/slotctl.sh") start"
+	[ "$n" -lt 8 ] || dx "sh $(shq "$bk/inj/slotctl.sh") start"
 	n=0
-	while [ "$n" -lt 10 ]; do
-		slot_up && return 0
+	while [ "$n" -lt 30 ]; do
+		c="$(dev "sh $(shq "$bk/inj/slotctl.sh") pids" | wc -l | tr -d ' ')"
+		[ "$c" = 1 ] && return 0
+		if [ "$c" -gt 1 ]; then
+			echo "  $c slot processes run (a supervisor and this script both started one), the second takes the first one's loading mark for a crash" >&2
+			return 1
+		fi
 		sleep 1
 		n=$((n + 1))
 	done
+	echo "  slot did not start within 30 s of its launcher" >&2
 	return 1
 }
 
@@ -375,7 +388,14 @@ cd $(shq "$bk") || exit 1
 if [ -f selected_core.txt ]; then cp -p selected_core.txt $(shq "$cfg/selected_core.txt"); else rm -f $(shq "$cfg/selected_core.txt"); fi
 [ -f launch_frontend.sh ] && cp -p launch_frontend.sh $(shq "$tf")
 true" || echo "slot-nes-snes: RESTORE FAILED, copy the files in $bk back by hand" >&2
-		dx "sh $(shq "$bk/inj/slotctl.sh") stop"
+		dev "sh $(shq "$bk/inj/slotctl.sh") stop" | sed 's/^/  /' >&2
+		dx "
+cd $(shq "$bk") || exit 1
+r=0
+for f in $kept; do
+	if [ -f \"\$f\" ]; then cp -p \"\$f\" $(shq "$cfg")/\"\$f\" || r=1; else rm -f $(shq "$cfg")/\"\$f\" || r=1; fi
+done
+exit \$r" || echo "slot-nes-snes: RESTORE FAILED for $kept, copy them from $bk back to $cfg by hand (remove the ones $bk has none of)" >&2
 		if $ADB pull "$cfg/slot.state" "$tmp/slot.state.live" </dev/null >/dev/null 2>&1 &&
 			$ADB pull "$bk/slot.state" "$tmp/slot.state.bak" </dev/null >/dev/null 2>&1; then
 			own_keys "$tmp/slot.state.bak" "$tmp/slot.state.live" >"$tmp/slot.state.back" &&
@@ -438,15 +458,41 @@ SD='$SD'
 EOF
 cat >>"$tmp/inj/slotctl.sh" <<'EOF'
 pids() { for p in /proc/[0-9]*; do tr '\0' '\n' <"$p/cmdline" 2>/dev/null | grep -qE '/[S]ystem/slot$' && echo "${p#/proc/}"; done; }
+up() { for p in /proc/[0-9]*; do tr '\0' '\n' <"$p/cmdline" 2>/dev/null | grep -qE '/[S]ystem/(slot|launch_frontend\.sh)$' && echo "${p#/proc/}"; done; }
+# Upstream's crash guard (loading_mark.rs): $SLOT_RUN/slot-loading holds the stem from the insert until 10 s of
+# play, the shelf or a clean stop. A boot that finds it starts on the shelf with Last start failed and moves the
+# resume state aside. SLOT_RUN as the running slot has it, else launch_frontend.sh's default.
+mark() {
+	r=
+	for p in $(pids); do
+		r="$(tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | sed -n 's/^SLOT_RUN=//p')"
+		[ -n "$r" ] && break
+	done
+	echo "${r:-/run}/slot-loading"
+}
 case "$1" in
 pids) pids ;;
+up) up ;;
 stop)
+	m="$(mark)"
+	n=0
+	while [ -n "$(pids)" ] && [ -f "$m" ] && [ "$n" -lt 15 ]; do sleep 1; n=$((n + 1)); done
+	run=0
+	[ -n "$(pids)" ] && run=1
 	for p in $(pids); do kill -9 "$p"; done
 	n=0
 	while [ -n "$(pids)" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+	if [ -f "$m" ]; then
+		if [ "$run" = 1 ]; then
+			echo "the game was still loading 15 s on, stopped it anyway and removed its loading mark"
+		else
+			echo "the last game took slot down while it loaded (its loading mark was left), removed the mark"
+		fi
+		rm -f "$m"
+	fi
 	;;
 start)
-	[ -n "$(pids)" ] && exit 0
+	[ -n "$(up)" ] && exit 0
 	if command -v setsid >/dev/null 2>&1; then
 		setsid sh "$SD/System/launch_frontend.sh" </dev/null >/dev/null 2>&1 &
 	else
@@ -479,7 +525,7 @@ EOF
 
 # Everything below changes the device. Backup first, nothing is touched if it fails.
 dx "mkdir -p $(shq "$bk/inj")" || die "cannot create $bk"
-dx "cd $(shq "$bk") && cp -p $(shq "$cfg/slot.state") slot.state && { [ -f $(shq "$cfg/selected_core.txt") ] && cp -p $(shq "$cfg/selected_core.txt") selected_core.txt; true; } && cp -p $(shq "$tf") launch_frontend.sh && { cp -p $(shq "$SD/Logs/slot.log") slot.log.bak 2>/dev/null; cp -p $(shq "$SD/Logs/slot.log.1") slot.log.1.bak 2>/dev/null; true; }" ||
+dx "cd $(shq "$bk") && cp -p $(shq "$cfg/slot.state") slot.state && { [ -f $(shq "$cfg/selected_core.txt") ] && cp -p $(shq "$cfg/selected_core.txt") selected_core.txt; true; } && for f in $kept; do [ ! -f $(shq "$cfg")/\"\$f\" ] || cp -p $(shq "$cfg")/\"\$f\" \"\$f\" || exit 1; done && cp -p $(shq "$tf") launch_frontend.sh && { cp -p $(shq "$SD/Logs/slot.log") slot.log.bak 2>/dev/null; cp -p $(shq "$SD/Logs/slot.log.1") slot.log.1.bak 2>/dev/null; true; }" ||
 	die "the backup failed, nothing was changed"
 for f in "$tmp"/inj/*; do $ADB push "$f" "$bk/inj/" </dev/null >/dev/null || die "adb push of ${f##*/} failed"; done
 armed=1
@@ -552,6 +598,9 @@ while IFS='|' read -r id pd core stem; do
 		seen "samples dropped" 40 || echo "  no session summary line, the eject did not take" >&2
 	else
 		echo "  no first game frame within 120 s, logging what exists" >&2
+	fi
+	if dx "grep -qF 'while it was loading, starting on the shelf' $(shq "$SD/Logs/slot.log")"; then
+		echo "  the crash guard fired on this boot (a loading mark was left), this game's result is not about its buttons" >&2
 	fi
 	$ADB pull "$bk/presses.txt" "$out/$id.presses" </dev/null >/dev/null 2>&1 || printf 'plat %s\n' "$pd" >"$out/$id.presses"
 	raw="$tmp/slot.raw"
